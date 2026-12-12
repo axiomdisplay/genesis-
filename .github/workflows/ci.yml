@@ -1,0 +1,95 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  release:
+    name: Release build and tests (GCC 14)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 clang-format
+      - name: Configure
+        run: cmake --preset release
+        env:
+          CXX: g++-14
+      - name: Build
+        run: cmake --build --preset release
+      - name: Test
+        run: ctest --test-dir build/release --output-on-failure
+
+  sanitizers:
+    name: Sanitizer validation (GCC 14)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14
+      - name: AddressSanitizer
+        run: |
+          cmake --preset asan
+          cmake --build --preset asan
+          ctest --test-dir build/asan --output-on-failure
+        env:
+          CXX: g++-14
+      - name: UndefinedBehaviorSanitizer
+        run: |
+          cmake --preset ubsan
+          cmake --build --preset ubsan
+          ctest --test-dir build/ubsan --output-on-failure
+        env:
+          CXX: g++-14
+
+  static-analysis:
+    name: Static analysis (clang-tidy, Cppcheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the analysis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 clang-tidy cppcheck
+      - name: Configure for the compilation database
+        run: cmake --preset release
+        env:
+          CXX: g++-14
+      # clang-tidy runs over the translation units; the project headers are
+      # checked through their inclusion. The passedByValue suppression
+      # covers the three component vector: passing a 24 byte trivially
+      # copyable value by value is a documented, deliberate choice.
+      - name: Run clang-tidy
+        run: |
+          shopt -s globstar
+          clang-tidy -p build/release --warnings-as-errors='*' \
+            src/**/*.cpp apps/genesis-cli/main.cpp
+      - name: Run Cppcheck
+        run: |
+          cppcheck --enable=warning,style,performance,portability \
+            --inline-suppr --error-exitcode=1 --std=c++23 \
+            -I include --suppress=missingIncludeSystem \
+            --suppress=passedByValue:include/genesis/math/vec3.hpp \
+            include src apps
+
+  format:
+    name: Formatting check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format
+      - name: Check formatting
+        run: |
+          shopt -s globstar
+          clang-format --dry-run --Werror \
+            include/**/*.hpp src/**/*.hpp src/**/*.cpp \
+            apps/**/*.cpp tests/**/*.hpp tests/**/*.cpp
