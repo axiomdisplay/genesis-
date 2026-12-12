@@ -1,0 +1,49 @@
+# GENESIS example: two body circular reference orbit.
+#
+# Unit convention: normalized units with reference scales of one. In these
+# units the total mass is one, the separation is one, and the gravitational
+# constant is one, so the relative orbit is a circle with angular frequency
+# one and period 2 pi.
+#
+# The duration is one period plus a small margin; the run plans
+# ceil(6.5 / 0.001) steps and records the end time as the executed step
+# count times the step size.
+
+schema_version = "0.1"
+experiment_name = "two_body_circular_reference"
+model = "gravity.newtonian_nbody"
+
+[units]
+system = "normalized"
+mass_scale = 1.0
+length_scale = 1.0
+time_scale = 1.0
+
+[model.parameters]
+gravitational_constant = 1.0
+softening_length = 0.0
+
+[solver]
+method = "velocity_verlet"
+time_step = 0.001
+duration = 6.5
+
+[output]
+trajectory_interval = 10
+diagnostics_interval = 50
+format = "json"
+
+[execution]
+backend = "cpu"
+precision = "float64"
+threads = 1
+
+[[bodies]]
+mass = 0.5
+position = [0.5, 0.0, 0.0]
+velocity = [0.0, 0.5, 0.0]
+
+[[bodies]]
+mass = 0.5
+position = [-0.5, 0.0, 0.0]
+velocity = [0.0, -0.5, 0.0]
