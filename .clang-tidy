@@ -1,67 +1,70 @@
 # clang-tidy configuration for GENESIS.
 #
 # The checks implement the static analysis requirement of IC23 section
-# 12.8. The set is curated: safety, correctness, performance, and
-# portability checks are enabled; style opinion checks that conflict with
-# the documented conventions of the project are excluded and listed here
-# with reasons:
+# 12.8. The policy of this configuration is broad enforcement by default
+# with narrowly documented exceptions: memory safety, bounds safety,
+# exception safety, include correctness, magic number, recursion, and
+# portability checks are all enabled, and every deviation from a specific
+# check lives as a local NOLINT at the affected site together with the
+# invariant that justifies it.
+#
+# Only coding convention choices are disabled globally, each with its
+# reason:
 #   - modernize-use-designated-initializers: the code base uses positional
 #     aggregate initialization as a documented convention.
-#   - readability-trailing-comma: same convention.
-#   - bugprone-easily-swapped-parameters: command signatures with several
-#     same type path parameters are natural for this interface.
-#   - misc-include-cleaner: the project rule is direct dependencies of the
-#     names a file uses, which the code satisfies; this check instead
-#     demands headers for every transitively visible name.
-#   - readability-magic-numbers and cppcoreguidelines-avoid-magic-numbers:
-#     every constant carries a documented origin comment instead.
-#   - readability-identifier-length: short loop and lambda names are used.
+#   - modernize-use-ranges: the code base uses explicit index loops over
+#     mutating spans, where range algorithms would not simplify the code.
 #   - modernize-use-trailing-return-type: the project uses leading return
 #     types.
+#   - misc-non-private-member-variables-in-classes: the data model uses
+#     aggregate value types with public members by documented design.
+#   - readability-identifier-length: short loop and lambda names are used.
+#   - readability-trailing-comma: same convention as positional aggregate
+#     initialization.
+#
+# The magic number checks are enabled and configured to ignore the trivial
+# mathematical identity values (zero, one, two, three, one half); every
+# other numeric literal must be introduced through a named constant with a
+# documented origin, as IC23 section 4 requires.
+#
+# HeaderFilterRegex covers the public include tree and the internal
+# headers under src, so no project header is excluded from analysis.
 #
 # The compiler diagnostics and the sanitizers cover the remaining
-# categories of IC23 section 12.8; dependency scanning is vacuous while the
-# project has no dependencies (ADR-010).
+# categories of IC23 section 12.8; dependency scanning is vacuous while
+# the project has no dependencies (ADR-010), which the continuous
+# integration workflow verifies explicitly.
 
 Checks: >
   -*,
   bugprone-*,
-  -bugprone-easily-swappable-parameters,
-  -bugprone-exception-escape,
-  -bugprone-signed-bitwise,
   clang-analyzer-*,
   cppcoreguidelines-*,
-  -cppcoreguidelines-avoid-magic-numbers,
-  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
-  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
-  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
-  -cppcoreguidelines-pro-bounds-constant-array-index,
-  -cppcoreguidelines-pro-type-reinterpret-cast,
   misc-*,
-  -misc-include-cleaner,
-  -misc-non-private-member-variables-in-classes,
-  -misc-no-recursion,
   modernize-*,
-  -modernize-use-designated-initializers,
-  -modernize-use-trailing-return-type,
-  -modernize-use-ranges,
   performance-*,
   portability-*,
-  -portability-avoid-pragma-once,
   readability-*,
-  -readability-magic-numbers,
+  -modernize-use-designated-initializers,
+  -modernize-use-ranges,
+  -modernize-use-trailing-return-type,
+  -misc-non-private-member-variables-in-classes,
   -readability-identifier-length,
-  -readability-trailing-comma,
-  -readability-function-cognitive-complexity,
-  -readability-math-missing-parentheses
+  -readability-trailing-comma
 
 WarningsAsErrors: '*'
 
-HeaderFilterRegex: 'include/genesis/.*'
+HeaderFilterRegex: '.*/(include/genesis|src)/.*'
 
 CheckOptions:
   - key: readability-identifier-naming.StructCase
     value: CamelCase
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumConstantCase
+    value: UPPER_CASE
   - key: readability-identifier-naming.FunctionCase
     value: lower_case
   - key: readability-identifier-naming.VariableCase
@@ -70,7 +73,25 @@ CheckOptions:
     value: ''
   - key: readability-identifier-naming.ConstexprVariableCase
     value: UPPER_CASE
+  - key: readability-identifier-naming.ConstantCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.GlobalConstantCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.StaticConstantCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.ConstantMemberCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.LocalConstantCase
+    value: lower_case
   - key: readability-identifier-naming.NamespaceCase
     value: lower_case
   - key: readability-identifier-naming.TemplateParameterCase
     value: CamelCase
+  - key: readability-magic-numbers.IgnoredIntegerValues
+    value: '0;1;2;3;-1;-2'
+  - key: readability-magic-numbers.IgnoredFloatingPointValues
+    value: '0.0;1.0;-1.0;0.5;2.0'
+  - key: cppcoreguidelines-avoid-magic-numbers.IgnoredIntegerValues
+    value: '0;1;2;3;-1;-2'
+  - key: cppcoreguidelines-avoid-magic-numbers.IgnoredFloatingPointValues
+    value: '0.0;1.0;-1.0;0.5;2.0'

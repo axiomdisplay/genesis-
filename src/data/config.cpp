@@ -16,17 +16,25 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "genesis/core/error.hpp"
 #include "genesis/core/version.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/numerical/integrators.hpp"
+#include "genesis/physics/gravity/model.hpp"
+#include "genesis/units/units.hpp"
 #include "text_utilities.hpp"
 
 namespace genesis::data {
@@ -35,8 +43,12 @@ namespace {
 
 /// Plans the number of steps for one run: ceil(duration / time_step), with
 /// a correction tolerance of four units in the last place of the quotient so
-/// that a duration which is an exact multiple of the step size does not
-/// plan one step too many. Any positive duration plans at least one step.
+/// that a duration which is an exact multiple of the step size plans that
+/// multiple exactly. The decimal division of two exact multiples can round
+/// to either side of the true integer, so the correction snaps to the
+/// nearest integer in both directions; a quotient further than four units
+/// in the last place from any integer keeps the ceiling. Any positive
+/// duration plans at least one step.
 ///
 /// The quotient is bounded before any conversion to an integer: a quotient
 /// that is not finite or that exceeds MAX_SCHEMA_INTEGER is rejected,
@@ -59,13 +71,13 @@ namespace {
                                          "duration and time step.",
                                          MAX_SCHEMA_INTEGER)));
     }
-    const double corrected_ceiling = std::ceil(quotient);
+    const auto nearest = static_cast<double>(std::llround(quotient));
     const double tolerance = 4.0 * std::abs(quotient) * std::numeric_limits<double>::epsilon();
-    std::uint64_t steps = 1;
-    if (corrected_ceiling - quotient <= tolerance) {
-        steps = static_cast<std::uint64_t>(std::llround(quotient));
+    std::uint64_t steps = 0;
+    if (std::abs(quotient - nearest) <= tolerance) {
+        steps = static_cast<std::uint64_t>(nearest);
     } else {
-        steps = static_cast<std::uint64_t>(corrected_ceiling);
+        steps = static_cast<std::uint64_t>(std::ceil(quotient));
     }
     // A positive duration shorter than one step still advances one step.
     return steps == 0 ? static_cast<std::uint64_t>(1) : steps;
@@ -75,8 +87,35 @@ namespace {
 /// trajectory sample, in bytes. A double is written with at most 24
 /// characters; six values plus separators fit within 160 bytes.
 constexpr double TRAJECTORY_BYTES_PER_SAMPLE_BODY = 160.0;
-/// Fixed serialization overhead bound: headers, metadata, and diagnostics.
-constexpr double OUTPUT_OVERHEAD_BYTES = 4096.0;
+/// Upper bound on the fixed serialized size of one trajectory sample, in
+/// bytes: the step index, the time value, the keys, and the brackets. The
+/// step index needs at most 20 characters and the time value at most 24,
+/// and the surrounding keys and brackets need fewer than 84 in total.
+constexpr double TRAJECTORY_BYTES_PER_SAMPLE = 128.0;
+/// Upper bound on the serialized size of one diagnostics sample, in bytes.
+/// The sample holds fourteen numbers of at most 24 characters plus keys,
+/// separators, and brackets, which together stay below 512 bytes.
+constexpr double DIAGNOSTIC_BYTES_PER_SAMPLE = 512.0;
+/// Upper bound on the serialized size of one body across the two complete
+/// state records, in bytes: mass, position, and velocity in the initial
+/// and the final state. Each of the six numbers needs at most 24
+/// characters, and the keys, separators, and brackets stay below the bound.
+constexpr double STATE_BYTES_PER_BODY = 512.0;
+/// Fixed serialization overhead bound: headers, metadata, and the embedded
+/// diagnostics definitions. The measured fixed content of a record stays
+/// below five thousand bytes; the bound leaves a wide margin. The
+/// experimenter supplied name is counted separately because its length is
+/// user controlled.
+constexpr double OUTPUT_OVERHEAD_BYTES = 8192.0;
+
+/// Samples recorded by a run for one interval: the initial sample, one
+/// sample per interval, and the final step when it does not land on the
+/// interval.
+[[nodiscard]] std::uint64_t sample_count(std::uint64_t steps, std::uint64_t interval) {
+    const std::uint64_t periodic = steps / interval;
+    const std::uint64_t extra = (steps % interval != 0 && steps > 0) ? 1 : 0;
+    return 1 + periodic + extra;
+}
 
 enum class Section : std::uint8_t {
     ROOT,
@@ -90,13 +129,22 @@ enum class Section : std::uint8_t {
 };
 
 /// Parses one scalar token as an integer. Rejects empty tokens, leading
-/// plus signs, and trailing content.
+/// plus signs, leading zeros, and trailing content, following the integer
+/// grammar of TOML 1.0; the negative zero itself remains a valid value.
 [[nodiscard]] bool parse_integer(std::string_view token, std::int64_t& value) noexcept {
     if (token.empty() || token.starts_with('+')) {
         return false;
     }
-    const char* begin = token.data();
-    const char* end = token.data() + token.size();
+    // A leading zero on the magnitude is out of grammar; the negative zero
+    // alone stays valid.
+    if (token.size() > 1 &&
+        (token.starts_with('0') || (token.starts_with("-0") && token.size() > 2))) {
+        return false;
+    }
+    // The token window is the entire remainder; its iterators bound the
+    // conversion without pointer arithmetic.
+    const char* begin = token.begin();
+    const char* end = token.end();
     const auto result = std::from_chars(begin, end, value);
     return result.ec == std::errc{} && result.ptr == end;
 }
@@ -109,8 +157,10 @@ enum class Section : std::uint8_t {
         token.starts_with("-.")) {
         return false;
     }
-    const char* begin = token.data();
-    const char* end = token.data() + token.size();
+    // The token window is the entire remainder; its iterators bound the
+    // conversion without pointer arithmetic.
+    const char* begin = token.begin();
+    const char* end = token.end();
     const auto result = std::from_chars(begin, end, value);
     return result.ec == std::errc{} && result.ptr == end && std::isfinite(value);
 }
@@ -118,23 +168,23 @@ enum class Section : std::uint8_t {
 /// Returns the first character position after the last non whitespace
 /// character of the line.
 [[nodiscard]] std::string_view trim(std::string_view text) noexcept {
-    std::size_t begin = 0;
-    std::size_t end = text.size();
-    while (begin < end && (text[begin] == ' ' || text[begin] == '\t')) {
-        ++begin;
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+        text.remove_prefix(1);
     }
-    while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t')) {
-        --end;
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
+        text.remove_suffix(1);
     }
-    return text.substr(begin, end - begin);
+    return text;
 }
 
 /// Removes one trailing comment from a value or header line. Comments
 /// start at the first '#' outside a quoted string.
 [[nodiscard]] bool strip_comment(std::string_view& text) noexcept {
     bool inside_string = false;
+    // The loop condition bounds the index before every read.
     for (std::size_t index = 0; index < text.size(); ++index) {
-        const char character = text[index];
+        const char character =
+            text[index]; // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         if (character == '"') {
             inside_string = !inside_string;
         } else if (character == '\\' && inside_string) {
@@ -148,17 +198,31 @@ enum class Section : std::uint8_t {
 }
 
 /// Parses a quoted string with the escapes \\, \", \n, and \t. Any other
-/// escape is rejected. The token must be the entire remainder.
+/// escape is rejected, and so is an unescaped quote inside the string: the
+/// first unescaped quote must close the token, which rejects the one line
+/// remains of multi line string syntax. The token must be the entire
+/// remainder.
 [[nodiscard]] core::Result<std::string> parse_string(std::string_view token) {
     std::string value;
     if (token.size() < 2 || token.front() != '"' || token.back() != '"') {
         return std::unexpected(
             core::make_error(core::ErrorCode::INVALID_CONFIGURATION, "Expected a quoted string."));
     }
-    for (std::size_t index = 1; index + 1 < token.size(); ++index) {
+    std::size_t index = 1;
+    // The loop condition bounds the index before every read of the string
+    // body and of the escape pair.
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    while (index + 1 < token.size()) {
         const char character = token[index];
+        if (character == '"') {
+            return std::unexpected(core::make_error(
+                core::ErrorCode::INVALID_CONFIGURATION,
+                "A string contains an unescaped quote; only the four documented escapes are "
+                "supported."));
+        }
         if (character != '\\') {
             value.push_back(character);
+            ++index;
             continue;
         }
         if (index + 2 >= token.size()) {
@@ -187,14 +251,15 @@ enum class Section : std::uint8_t {
                                              "configuration schema.",
                                              escaped)));
         }
-        ++index;
+        index += 2;
     }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     return value;
 }
 
-/// Parses an array of three finite numbers, written as [a, b, c].
-[[nodiscard]] core::Result<std::vector<double>> parse_number_array(std::string_view token) {
-    std::vector<double> values;
+/// Parses an array of three finite numbers, written as [a, b, c], into a
+/// vector value without intermediate heap storage.
+[[nodiscard]] core::Result<math::Vec3> parse_vec3(std::string_view token) {
     if (token.size() < 2 || token.front() != '[' || token.back() != ']') {
         return std::unexpected(
             core::make_error(core::ErrorCode::INVALID_CONFIGURATION,
@@ -202,12 +267,19 @@ enum class Section : std::uint8_t {
     }
     const std::string_view content = token.substr(1, token.size() - 2);
     std::size_t element_begin = 0;
+    std::size_t element_count = 0;
+    std::array<double, 3> components = {0.0, 0.0, 0.0};
     bool seen_element = false;
     for (std::size_t index = 0; index <= content.size(); ++index) {
+        // The loop condition bounds the index; content.size() itself is not
+        // read because the equality is tested first.
+        // The equality is tested first, so content.size() is never read.
+        // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         const bool at_separator = index == content.size() || content[index] == ',';
         if (!at_separator) {
             continue;
         }
+        // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         const std::string_view element = trim(content.substr(element_begin, index - element_begin));
         if (element.empty()) {
             if (!seen_element && index == content.size()) {
@@ -222,16 +294,24 @@ enum class Section : std::uint8_t {
                 core::make_error(core::ErrorCode::INVALID_CONFIGURATION,
                                  std::format("'{}' is not a finite number.", element)));
         }
-        values.push_back(value);
+        // Elements beyond the third are parsed and counted so the error
+        // names the true element count; only the first three are stored,
+        // and the guard bounds the array index.
+        // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+        if (element_count < 3) {
+            components[element_count] = value;
+        }
+        // NOLINTEND(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+        ++element_count;
         element_begin = index + 1;
         seen_element = true;
     }
-    if (values.size() != 3) {
+    if (element_count != 3) {
         return std::unexpected(core::make_error(
             core::ErrorCode::INVALID_CONFIGURATION,
-            std::format("Expected an array of three numbers, found {} elements.", values.size())));
+            std::format("Expected an array of three numbers, found {} elements.", element_count)));
     }
-    return values;
+    return math::Vec3{std::get<0>(components), std::get<1>(components), std::get<2>(components)};
 }
 
 /// Reports an unknown key with the list of allowed keys for the section.
@@ -241,6 +321,15 @@ enum class Section : std::uint8_t {
         core::ErrorCode::INVALID_CONFIGURATION,
         std::format("Key '{}' is not defined for {}{}.", key, section, allowed));
 }
+
+/// Tracks which required keys one [[bodies]] entry has supplied. A body
+/// entry with a missing key must be rejected rather than silently carrying
+/// the default value, as required by GENESIS section 9.3.
+struct BodyKeyPresence {
+    bool mass{false};
+    bool position{false};
+    bool velocity{false};
+};
 
 /// The mutable configuration under construction.
 struct ConfigBuilder {
@@ -275,24 +364,33 @@ struct ConfigBuilder {
     std::optional<double> max_wall_clock_seconds;
 
     std::vector<physics::gravity::Body> bodies;
+    std::vector<BodyKeyPresence> body_keys;
 };
 
 /// Renders the allowed key list of one table for error messages.
-template <std::size_t COUNT>
-[[nodiscard]] std::string allowed_keys(const std::array<const char*, COUNT>& keys) {
+template <std::size_t Count>
+[[nodiscard]] std::string allowed_keys(const std::array<const char*, Count>& keys) {
     std::string text{" Allowed keys: "};
-    for (std::size_t index = 0; index < COUNT; ++index) {
+    for (std::size_t index = 0; index < Count; ++index) {
         if (index > 0) {
             text += ", ";
         }
+        // The loop condition bounds the index.
+        // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         text += keys[index];
+        // NOLINTEND(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     }
     return text;
 }
 
 } // namespace
 
-core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
+// The schema table dispatch maps every documented key to its rule in one
+// place; the measured complexity reflects the documented schema, and
+// splitting it would obscure the mapping.
+core::Result<ExperimentConfig>
+parse_experiment_config(std::string_view text) // NOLINT(readability-function-cognitive-complexity)
+{
     if (!detail::is_valid_utf8(text)) {
         return std::unexpected(core::make_error(core::ErrorCode::INVALID_CONFIGURATION,
                                                 "The configuration is not valid UTF-8 text."));
@@ -307,12 +405,16 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
     {
         std::size_t line_begin = 0;
         for (std::size_t index = 0; index <= text.size(); ++index) {
+            // The loop condition bounds the index; text.size() itself is
+            // not read because the equality is tested first.
+            // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
             if (index == text.size() || text[index] == '\n') {
                 std::string_view line = text.substr(line_begin, index - line_begin);
                 if (!line.empty() && line.back() == '\r') {
                     line.remove_suffix(1);
                 }
                 lines.push_back(line);
+                // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
                 line_begin = index + 1;
             }
         }
@@ -325,7 +427,11 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
 
     for (std::size_t line_index = 0; line_index < lines.size(); ++line_index) {
         const std::size_t line_number = line_index + 1;
-        std::string_view line = trim(lines[line_index]);
+        // The loop index is bounded by lines.size(); the line number is
+        // one based for the error messages.
+        std::string_view line = trim(
+            lines
+                [line_index]); // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         if (line.empty() || line.starts_with('#')) {
             continue;
         }
@@ -349,6 +455,7 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
             }
             section = Section::BODIES;
             builder.bodies.emplace_back();
+            builder.body_keys.emplace_back();
             continue;
         }
         if (line.starts_with('[')) {
@@ -358,7 +465,7 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
                                                    "A table header is not closed with ']'."));
             }
             const std::string_view name = line.substr(1, line.size() - 2);
-            if (seen_tables.contains(name)) {
+            if (!seen_tables.insert(name).second) {
                 return line_error(
                     line_number,
                     core::make_error(core::ErrorCode::INVALID_CONFIGURATION,
@@ -383,7 +490,6 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
                                                                "configuration schema.",
                                                                name)));
             }
-            seen_tables.insert(name);
             continue;
         }
 
@@ -419,8 +525,8 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
 
         const auto reject_duplicate = [&](std::string_view table_name,
                                           std::size_t entry_index = 0) -> core::VoidResult {
-            const std::string qualified = std::format("{}[{}].{}", table_name, entry_index, key);
-            if (!seen_keys.insert(qualified).second) {
+            std::string qualified = std::format("{}[{}].{}", table_name, entry_index, key);
+            if (!seen_keys.insert(std::move(qualified)).second) {
                 return std::unexpected(
                     core::make_error(core::ErrorCode::INVALID_CONFIGURATION,
                                      std::format("Key '{}' is assigned twice in its table.", key)));
@@ -691,6 +797,7 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
                 return line_error(line_number, duplicate.error());
             }
             physics::gravity::Body& body = builder.bodies.back();
+            BodyKeyPresence& presence = builder.body_keys.back();
             if (key == "mass") {
                 double number = 0.0;
                 if (!parse_finite_double(value, number)) {
@@ -701,17 +808,18 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
                                                                    value)));
                 }
                 body.mass = number;
+                presence.mass = true;
             } else if (key == "position" || key == "velocity") {
-                auto result = parse_number_array(value);
+                auto result = parse_vec3(value);
                 if (!result.has_value()) {
                     return line_error(line_number, result.error());
                 }
-                const std::vector<double>& values = *result;
-                const math::Vec3 vector{values[0], values[1], values[2]};
                 if (key == "position") {
-                    body.position = vector;
+                    body.position = *result;
+                    presence.position = true;
                 } else {
-                    body.velocity = vector;
+                    body.velocity = *result;
+                    presence.velocity = true;
                 }
             } else {
                 static constexpr std::array<const char*, 3> BODY_KEYS = {"mass", "position",
@@ -944,6 +1052,29 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
         return std::unexpected(core::make_error(core::ErrorCode::INVALID_CONFIGURATION,
                                                 "At least one '[[bodies]]' entry is required."));
     }
+    // Every body entry must name its three required keys; a missing value
+    // is never silently replaced with the default (GENESIS section 9.3).
+    for (std::size_t index = 0; index < builder.bodies.size(); ++index) {
+        // The two vectors grow together, so the loop bound covers both.
+        const BodyKeyPresence& presence =
+            builder.body_keys
+                [index]; // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+        if (!presence.mass) {
+            return std::unexpected(core::make_error(
+                core::ErrorCode::INVALID_CONFIGURATION,
+                std::format("Body {} is missing its required key 'mass'.", index)));
+        }
+        if (!presence.position) {
+            return std::unexpected(core::make_error(
+                core::ErrorCode::INVALID_CONFIGURATION,
+                std::format("Body {} is missing its required key 'position'.", index)));
+        }
+        if (!presence.velocity) {
+            return std::unexpected(core::make_error(
+                core::ErrorCode::INVALID_CONFIGURATION,
+                std::format("Body {} is missing its required key 'velocity'.", index)));
+        }
+    }
     if (auto check = physics::gravity::validate_bodies(builder.bodies); !check) {
         return std::unexpected(check.error());
     }
@@ -966,11 +1097,6 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
             std::format("The run plans {} steps but the configured step limit is {}.",
                         *planned_steps, limits.max_steps)));
     }
-    const auto sample_count = [](std::uint64_t steps, std::uint64_t interval) {
-        const std::uint64_t periodic = steps / interval;
-        const std::uint64_t extra = (steps % interval != 0 && steps > 0) ? 1 : 0;
-        return 1 + periodic + extra;
-    };
     const std::uint64_t planned_samples = sample_count(*planned_steps, trajectory_interval);
     if (planned_samples > limits.max_output_samples) {
         return std::unexpected(core::make_error(
@@ -979,10 +1105,20 @@ core::Result<ExperimentConfig> parse_experiment_config(std::string_view text) {
                         "limit is {}.",
                         planned_samples, limits.max_output_samples)));
     }
+    const std::uint64_t planned_diagnostics_samples =
+        sample_count(*planned_steps, diagnostics_interval);
+    // The estimate bounds the serialized file and the in memory samples of
+    // the run: every recorded byte stream and every stored sample fits
+    // within the per sample bounds derived above, the two state records
+    // fit within the per body state bound, and the fixed content and the
+    // user controlled name fit within the overhead.
     const double estimated_output_bytes =
-        OUTPUT_OVERHEAD_BYTES + static_cast<double>(planned_samples) *
-                                    static_cast<double>(builder.bodies.size()) *
-                                    TRAJECTORY_BYTES_PER_SAMPLE_BODY;
+        OUTPUT_OVERHEAD_BYTES + static_cast<double>(builder.experiment_name->size()) +
+        (static_cast<double>(planned_samples) *
+         (TRAJECTORY_BYTES_PER_SAMPLE +
+          (static_cast<double>(builder.bodies.size()) * TRAJECTORY_BYTES_PER_SAMPLE_BODY))) +
+        (static_cast<double>(planned_diagnostics_samples) * DIAGNOSTIC_BYTES_PER_SAMPLE) +
+        (static_cast<double>(builder.bodies.size()) * STATE_BYTES_PER_BODY);
     if (estimated_output_bytes > static_cast<double>(limits.max_output_file_bytes)) {
         return std::unexpected(core::make_error(
             core::ErrorCode::RESOURCE_LIMIT_EXCEEDED,

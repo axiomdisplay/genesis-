@@ -19,7 +19,8 @@
 // observational run statistics, not model state, and are reported in
 // experiment output.
 
-#pragma once
+#ifndef GENESIS_PHYSICS_GRAVITY_FORCE_HPP
+#define GENESIS_PHYSICS_GRAVITY_FORCE_HPP
 
 #include <cstdint>
 #include <span>
@@ -50,11 +51,13 @@ public:
                                             std::span<Vec3> accelerations);
 
     /// Number of accepted acceleration field evaluations. A call rejected
-    /// for a buffer size mismatch does not count.
+    /// for a buffer size mismatch or one that fails part way through does
+    /// not count.
     [[nodiscard]] std::uint64_t evaluation_count() const noexcept;
 
-    /// Number of evaluated body pair interactions. One evaluation of N
-    /// bodies accounts for N * (N - 1) ordered pair interactions.
+    /// Number of evaluated body pair interactions of the accepted calls.
+    /// One evaluation of N bodies accounts for N * (N - 1) ordered pair
+    /// interactions.
     [[nodiscard]] std::uint64_t pair_interaction_count() const noexcept;
 
     /// Resets the counters to zero.
@@ -70,3 +73,5 @@ private:
 };
 
 } // namespace genesis::physics::gravity
+
+#endif // GENESIS_PHYSICS_GRAVITY_FORCE_HPP

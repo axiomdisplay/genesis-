@@ -26,5 +26,10 @@ code on any failure. CTest runs every suite in every build configuration.
 2. The framework provides no parameterization or fixtures; the suites are
    written for that, which keeps the cases explicit and their origins
    visible.
-3. A future move to a maintained framework is a mechanical change behind
+3. The assertion macros are a recorded deviation from IC23 section 2.1:
+   assertions require the file, the line, and the stringized condition of
+   their call site, which only the preprocessor provides. The deviation
+   is documented in the header of the framework itself and its scope is
+   limited to the test assertions.
+4. A future move to a maintained framework is a mechanical change behind
    the suites themselves.

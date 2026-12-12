@@ -8,9 +8,16 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <span>
+#include <string>
+#include <string_view>
+
+#include "genesis/core/error.hpp"
 
 namespace genesis::data {
 
@@ -41,8 +48,9 @@ std::uint64_t fnv1a64(std::span<const std::byte> bytes) noexcept {
 }
 
 std::uint64_t fnv1a64_text(std::string_view text) noexcept {
-    const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
-    return fnv1a64(std::span<const std::byte>{bytes, text.size()});
+    // std::as_bytes is the standard facility for the object representation
+    // view of a character range.
+    return fnv1a64(std::as_bytes(std::span{text.data(), text.size()}));
 }
 
 std::string format_checksum(std::uint64_t checksum) {
@@ -57,15 +65,16 @@ core::Result<std::uint64_t> fnv1a64_file(std::string_view path) {
                              std::format("The file '{}' cannot be opened for reading.", path)));
     }
     std::uint64_t checksum = FNV_OFFSET_BASIS;
-    std::array<std::byte, READ_CHUNK_BYTES> chunk{};
+    // The chunk is a character buffer so the stream read needs no pointer
+    // cast; std::as_bytes builds the byte view for the checksum.
+    std::array<char, READ_CHUNK_BYTES> chunk{};
     while (file) {
-        file.read(reinterpret_cast<char*>(chunk.data()),
-                  static_cast<std::streamsize>(chunk.size()));
+        file.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
         const std::streamsize read_bytes = file.gcount();
         if (read_bytes > 0) {
             checksum = fnv1a64_extend(
                 checksum,
-                std::span<const std::byte>{chunk.data(), static_cast<std::size_t>(read_bytes)});
+                std::as_bytes(std::span<char>{chunk.data(), static_cast<std::size_t>(read_bytes)}));
         }
         if (file.bad()) {
             return std::unexpected(

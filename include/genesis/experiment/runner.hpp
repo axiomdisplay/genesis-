@@ -6,8 +6,9 @@
 // knows the full run lifecycle; models, solvers, and storage remain
 // independent of each other.
 //
-// Contract: the configuration must have been produced by
-// genesis::data::parse_experiment_config, which validated it. The runner
+// Contract: the configuration must satisfy the documented invariants;
+// genesis::data::parse_experiment_config produces such configurations, and
+// the benchmark command constructs an equivalent one directly. The runner
 // performs no user input parsing and never writes files; storage is the
 // caller's responsibility.
 //
@@ -15,7 +16,8 @@
 // layer, two runs produce identical trajectory and diagnostics values, as
 // documented in docs/user-guide/output-format.md. Timestamps differ.
 
-#pragma once
+#ifndef GENESIS_EXPERIMENT_RUNNER_HPP
+#define GENESIS_EXPERIMENT_RUNNER_HPP
 
 #include <cstdint>
 #include <string>
@@ -47,3 +49,5 @@ run_experiment(const data::ExperimentConfig& config, std::string_view input_chec
 inline constexpr std::uint64_t WALL_CLOCK_CHECK_INTERVAL = 256;
 
 } // namespace genesis::experiment
+
+#endif // GENESIS_EXPERIMENT_RUNNER_HPP

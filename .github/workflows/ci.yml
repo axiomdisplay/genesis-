@@ -53,22 +53,27 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install the analysis tools
+      - name: Install the pinned analysis tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-14 clang-tidy cppcheck
+          sudo apt-get install -y --no-install-recommends g++-14 clang-tidy-18 cppcheck
+      - name: Record the resolved check list
+        run: clang-tidy-18 --version && clang-tidy-18 --list-checks --config-file=.clang-tidy
       - name: Configure for the compilation database
         run: cmake --preset release
         env:
           CXX: g++-14
       # clang-tidy runs over the translation units; the project headers are
-      # checked through their inclusion. The passedByValue suppression
-      # covers the three component vector: passing a 24 byte trivially
-      # copyable value by value is a documented, deliberate choice.
+      # covered through HeaderFilterRegex, which selects the public include
+      # tree and the internal headers under src. The passedByValue
+      # suppression covers the three component vector: passing a 24 byte
+      # trivially copyable value by value is a documented, deliberate
+      # choice. The missingIncludeSystem suppression covers system headers
+      # that the compiler and clang-tidy already model.
       - name: Run clang-tidy
         run: |
           shopt -s globstar
-          clang-tidy -p build/release --warnings-as-errors='*' \
+          clang-tidy-18 -p build/release --warnings-as-errors='*' \
             src/**/*.cpp apps/genesis-cli/main.cpp
       - name: Run Cppcheck
         run: |
@@ -78,18 +83,34 @@ jobs:
             --suppress=passedByValue:include/genesis/math/vec3.hpp \
             include src apps
 
+  dependency-scan:
+    name: Dependency scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the dependency free build
+        run: |
+          # ADR-010: the core has no external dependencies. The scan fails
+          # when a build script acquires one or a source includes a
+          # third party header.
+          ! grep -rnE "find_package|FetchContent|ExternalProject|CPMAddPackage|vcpkg|conan" \
+            --include='CMakeLists.txt' --include='*.cmake' --include='*.json' . \
+            --exclude-dir=build
+          ! grep -rnE '#include <(eigen3|Eigen|gtest|pybind11|hdf5|mpfr|boost)/' \
+            include src apps tests
+
   format:
     name: Formatting check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install clang-format
+      - name: Install the pinned formatting tool
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format
+          sudo apt-get install -y --no-install-recommends clang-format-18
       - name: Check formatting
         run: |
           shopt -s globstar
-          clang-format --dry-run --Werror \
+          clang-format-18 --dry-run --Werror \
             include/**/*.hpp src/**/*.hpp src/**/*.cpp \
             apps/**/*.cpp tests/**/*.hpp tests/**/*.cpp

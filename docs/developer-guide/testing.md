@@ -78,17 +78,33 @@ references of the project until dedicated regression fixtures exist.
 
 ## Command line tests
 
-The CLI suite invokes the built command through the process interface and
-checks the documented exit codes. It requires a POSIX host, which is part
-of the declared test environment of this version.
+The command line interface (CLI) suite invokes the built command through
+the process interface and checks the documented exit codes. It requires a
+POSIX host, which is part of the declared test environment of this version.
 
 ## Static analysis
 
-The clang-tidy configuration of the repository runs over every production
-translation unit with warnings treated as errors; the excluded checks and
-their reasons are documented in `.clang-tidy`. Cppcheck runs over the
-sources with the same effect. Both run in the continuous integration
-workflow:
+The static analysis requirement of IC23 section 12.8 is implemented by six
+mechanisms, all enforced in the continuous integration workflow:
+
+| Requirement | Implementation |
+|---|---|
+| clang-tidy | The pinned clang-tidy 18 run of the workflow, with every check family enabled except the six documented convention exclusions of `.clang-tidy`. |
+| Clang Static Analyzer | The `clang-analyzer-*` family inside the same clang-tidy configuration. |
+| Cppcheck | The pinned Cppcheck run of the workflow over include, src, and apps. |
+| Compiler diagnostics | The warning set of IC23 section 12.7 with warnings as errors, applied to every target by cmake/CompilerOptions.cmake. |
+| Dependency scanning | The dependency scan job, which fails when a build script acquires a dependency or a source includes a third party header; the core has none (ADR-010). |
+| Automated formatting | The clang-format 18 check of the workflow over every header and source. |
+
+The clang-tidy configuration enables memory safety, bounds safety, exception
+safety, include correctness, magic number, recursion, and portability checks
+by default. Every deviation from a specific check is a line scoped NOLINT
+at the affected site together with the invariant that justifies it; the
+only global exclusions are the six coding convention choices documented in
+`.clang-tidy`. The exact tool version matters because the wildcard groups
+resolve to the checks of the installed release: pin the version before
+interpreting a result, and inspect the resolved check list with
+`clang-tidy --list-checks --config-file=.clang-tidy`.
 
 ```sh
 shopt -s globstar
@@ -99,6 +115,11 @@ cppcheck --enable=warning,style,performance,portability --inline-suppr \
     --suppress=missingIncludeSystem \
     --suppress=passedByValue:include/genesis/math/vec3.hpp include src apps
 ```
+
+The Cppcheck suppression of missingIncludeSystem covers system headers that
+the compiler and clang-tidy already model, and the passedByValue
+suppression covers the three component vector, whose 24 byte trivially
+copyable value is a documented, deliberate choice.
 
 ## Validation builds
 

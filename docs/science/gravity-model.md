@@ -10,11 +10,11 @@ The model represents a finite collection of point masses interacting
 through Newtonian gravity in three dimensional Euclidean space. It is
 intended for systems of up to a few thousand bodies, where the direct
 pairwise evaluation of at most a few million interactions per step is
-affordable, and for dynamics dominated by Newtonian gravity: reference
-orbits, classroom demonstrations, and verification experiments. It is not
-intended for close encounter studies, collision modeling, relativistic
-regimes, or systems beyond the configured body limit where approximate
-force algorithms are required.
+affordable. It is also intended for dynamics dominated by Newtonian
+gravity: reference orbits, classroom demonstrations, and verification
+experiments. It is not intended for close encounter studies, collision
+modeling, relativistic regimes, or systems beyond the configured body limit
+where approximate force algorithms are required.
 
 ## 2. Governing equations
 
@@ -46,10 +46,11 @@ Positions and velocities are three component vectors in Euclidean space.
 
 ## 4. Units
 
-The experiment declares its unit convention: `si` or `normalized`. In SI
-units the base units are metre, kilogram, and second. Normalized units
-record the reference mass, length, and time that define the conversion to
-SI; one normalized mass equals the recorded mass scale in kilograms, and
+The experiment declares its unit convention: `si` or `normalized`. SI is
+the International System of Units; in SI the base units of the model are
+the metre, the kilogram, and the second. Normalized units record the
+reference mass, length, and time that define the conversion to SI; one
+normalized mass equals the recorded mass scale in kilograms, and
 correspondingly for length and time. Normalized values are displayed with
 normalized labels, never with SI labels. The declared convention is carried
 into every output record.
@@ -124,6 +125,7 @@ verification. No claim of physical validation is made for any use.
 1. A. Chenciner and R. Montgomery, "A remarkable periodic solution of the
    three body problem in the case of equal masses", Annals of Mathematics
    152, 881 to 901 (2000). Source of the figure eight example.
+   https://annals.math.princeton.edu/articles/12364
 2. GENESIS.md, sections 3 and 9, for the integrity principles and the model
    specification this page implements.
 

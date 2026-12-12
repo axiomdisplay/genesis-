@@ -18,6 +18,7 @@ can change without rewriting the others.
 
 | Layer | Namespace | Responsibility |
 |---|---|---|
+| Core | `genesis::core` | Error types, structured logging, software identity. |
 | Math | `genesis::math` | Vectors and tolerance comparison. |
 | Units | `genesis::units` | Unit conventions and display labels. |
 | Physics | `genesis::physics::gravity` | Bodies, force law, diagnostics. |
@@ -32,17 +33,19 @@ accepts no other value.
 
 ## Dependency direction
 
-Dependencies point toward stable foundations. The allowed direction is:
+Dependencies point toward stable foundations. Every layer may depend on
+the core layer, which holds the shared error and logging contracts. Beyond
+that, the allowed direction is:
 
 1. Interface depends on experiment, data, numerical, and units.
-2. Experiment depends on data, numerical, physics, units, and core.
-3. Data depends on numerical, physics, units, math, and core.
+2. Experiment depends on data, numerical, physics, and units.
+3. Data depends on numerical, physics, units, and math.
 4. Numerical depends on physics and math.
-5. Physics depends on math, units, and core.
-6. Units and math depend on core only.
+5. Physics depends on math and units.
+6. Units and math depend on nothing beyond core.
 
-No layer depends on the interface. The core library remains usable without
-any command line component.
+No layer depends on the interface. The genesis library remains usable
+without any command line component.
 
 ## Component responsibilities
 
@@ -110,4 +113,5 @@ final state is absent from the record and the status explains why.
 Decisions with alternatives are recorded in [../decisions/](../decisions/).
 The current records cover the language baseline, the configuration format,
 the output format, the dependency policy, the serial execution layer, the
-test harness, the checksum algorithm, and the body layout.
+test harness, the checksum algorithm, the body layout, and the benchmark
+scope.

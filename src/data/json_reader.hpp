@@ -6,7 +6,8 @@
 // size, which the loader bounds before reading. This header is internal to
 // the data layer.
 
-#pragma once
+#ifndef GENESIS_DATA_DETAIL_JSON_READER_HPP
+#define GENESIS_DATA_DETAIL_JSON_READER_HPP
 
 #include <cstdint>
 #include <string>
@@ -56,3 +57,5 @@ inline constexpr std::size_t MAX_PARSED_VALUES = 16777216;
 [[nodiscard]] core::Result<JsonValue> parse_json(std::string_view text);
 
 } // namespace genesis::data::detail
+
+#endif // GENESIS_DATA_DETAIL_JSON_READER_HPP

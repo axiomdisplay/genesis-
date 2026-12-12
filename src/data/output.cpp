@@ -16,11 +16,25 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
+#include <optional>
+#include <string>
+#include <system_error>
 #include <utility>
 
+#include "genesis/core/error.hpp"
+#include "genesis/core/version.hpp"
+#include "genesis/data/config.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/numerical/integrators.hpp"
+#include "genesis/physics/gravity/diagnostics.hpp"
+#include "genesis/units/units.hpp"
 #include "json_reader.hpp"
 #include "json_writer.hpp"
 
@@ -138,8 +152,8 @@ namespace {
 /// An empty object used as a stand in once an error has been recorded. The
 /// default constructed value is already an object with no members.
 const detail::JsonValue& empty_object() noexcept {
-    static const detail::JsonValue value{};
-    return value;
+    static const detail::JsonValue EMPTY_OBJECT{};
+    return EMPTY_OBJECT;
 }
 
 /// Reads one record from the parsed document, remembering the first error.
@@ -220,8 +234,12 @@ public:
             fail_not_object("a three number vector");
             return result;
         }
+        // The size check above bounds the three component reads.
         std::array<double, 3> components = {0.0, 0.0, 0.0};
-        for (std::size_t component = 0; component < 3; ++component) {
+        for (std::size_t component = 0; component < components.size(); ++component) {
+            // The loop bound is the checked array length, and the size
+            // check above bounds the component reads.
+            // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
             const detail::JsonValue& element = node.array[component];
             if (element.kind != detail::JsonValue::Kind::NUMBER ||
                 !std::isfinite(element.number_value)) {
@@ -229,10 +247,11 @@ public:
                 return result;
             }
             components[component] = element.number_value;
+            // NOLINTEND(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         }
-        result.x = components[0];
-        result.y = components[1];
-        result.z = components[2];
+        result.x = std::get<0>(components);
+        result.y = std::get<1>(components);
+        result.z = std::get<2>(components);
         return result;
     }
 
@@ -570,7 +589,12 @@ core::VoidResult save_experiment_output(const ExperimentOutput& record, std::str
     return {};
 }
 
-core::Result<ExperimentOutput> load_experiment_output(std::string_view path) {
+// The reader mirrors the documented record structure member by member;
+// splitting it would separate the validation of one record across
+// functions that share mutable reader state.
+core::Result<ExperimentOutput>
+load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
+    std::string_view path) {
     const std::uint64_t max_bytes = default_resource_limits().max_output_file_bytes;
     const core::Result<std::string> text = read_file(path, max_bytes);
     if (!text.has_value()) {
@@ -837,19 +861,34 @@ std::string export_trajectory_csv(const ExperimentOutput& record) {
     constexpr std::size_t CSV_BYTES_PER_ROW_BODY = 256;
     // Upper bound on the CSV header row in bytes.
     constexpr std::size_t CSV_HEADER_BYTES = 128;
+    // The multiplication cannot overflow: a loaded record is bounded by the
+    // output file size limit, and every recorded body of every sample needs
+    // at least twenty bytes of text, so the product stays far below the
+    // addressable range of size_t.
     std::string text;
-    text.reserve(record.trajectory.size() * record.initial_state.positions.size() *
-                     CSV_BYTES_PER_ROW_BODY +
+    text.reserve((record.trajectory.size() * record.initial_state.positions.size() *
+                  CSV_BYTES_PER_ROW_BODY) +
                  CSV_HEADER_BYTES);
     text += "step,time,body_index,mass,position_x,position_y,position_z,velocity_x,"
             "velocity_y,velocity_z\n";
     for (const TrajectorySample& sample : record.trajectory) {
         for (std::size_t body = 0; body < sample.positions.size(); ++body) {
+            // The export precondition guarantees that masses and velocities
+            // hold exactly as many entries as positions; the loader rejects
+            // any other record and the runner preserves the equality.
+            const double mass =
+                record.initial_state.masses
+                    [body]; // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+            const math::Vec3 position =
+                sample.positions
+                    [body]; // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+            const math::Vec3 velocity =
+                sample.velocities
+                    [body]; // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
             text += std::format(
                 "{},{:.17g},{},{:.17g},{:.17g},{:.17g},{:.17g},{:.17g},{:.17g},{:.17g}\n",
-                sample.step, sample.time, body, record.initial_state.masses[body],
-                sample.positions[body].x, sample.positions[body].y, sample.positions[body].z,
-                sample.velocities[body].x, sample.velocities[body].y, sample.velocities[body].z);
+                sample.step, sample.time, body, mass, position.x, position.y, position.z,
+                velocity.x, velocity.y, velocity.z);
         }
     }
     return text;

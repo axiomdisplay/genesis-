@@ -15,13 +15,17 @@ implemented and tested appear here.
 | Component | Supported version |
 |---|---|
 | Compiler | GCC 14, the GNU Compiler Collection (tested with 14.2.0). |
+| Standard library | The GNU standard library delivered with the pinned GCC 14 toolchain. |
 | Language mode | ISO C++23, no compiler extensions. |
 | Build system | CMake 3.25 or newer. |
 | Operating system | Linux (tested on one x86 64 distribution). |
-| Python | 3.10 or newer, only for the plotting example. |
+| Analysis | clang-tidy 18 and Cppcheck in the continuous integration workflow, with clang-format 18 for the formatting check. |
+| Python | 3.10 or newer, only for the plotting example, which requires the matplotlib package. |
 
-Other compilers are not tested for this version; the configuration step
-rejects them with an explicit message.
+Other compilers are not tested for this version and carry no support
+guarantee. The GCC and Clang compiler families carry the tested warning set;
+the build stops with an explicit message for MSVC, as described under Build
+configurations.
 
 ## Build configurations
 

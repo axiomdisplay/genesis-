@@ -8,6 +8,10 @@ CMakeUserPresets.json
 *.genesis.json
 *.genesis.csv
 
+# Temporary files of the write and rename scheme.
+*.genesis.json.tmp*
+*.csv.tmp*
+
 # Editor and operating system artifacts.
 *.swp
 .DS_Store

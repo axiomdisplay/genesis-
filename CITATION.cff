@@ -9,7 +9,9 @@ authors:
   - name: axiomdisplay
 type: software
 keywords:
-  - scientific computing
+  # The keyword uses the hyphenated form because it is the established
+  # search term of the field; the prose of the project uses its own style.
   - n-body
+  - scientific computing
   - celestial mechanics
   - numerical integration

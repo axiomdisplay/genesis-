@@ -16,7 +16,8 @@
 // Precision: all state is IEEE 754 binary64 (GENESIS section 7.3).
 // Thread safety: not thread safe; execution is single threaded.
 
-#pragma once
+#ifndef GENESIS_NUMERICAL_INTEGRATORS_HPP
+#define GENESIS_NUMERICAL_INTEGRATORS_HPP
 
 #include <cstdint>
 #include <span>
@@ -150,3 +151,5 @@ using Integrator = std::variant<VelocityVerlet, SemiImplicitEuler, ExplicitEuler
                                                physics::gravity::DirectForceEvaluator& evaluator);
 
 } // namespace genesis::numerical
+
+#endif // GENESIS_NUMERICAL_INTEGRATORS_HPP

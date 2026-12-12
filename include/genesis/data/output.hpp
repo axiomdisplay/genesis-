@@ -10,7 +10,8 @@
 // exactly, so a save and load cycle reproduces every stored value bit for
 // bit.
 
-#pragma once
+#ifndef GENESIS_DATA_OUTPUT_HPP
+#define GENESIS_DATA_OUTPUT_HPP
 
 #include <cstdint>
 #include <optional>
@@ -19,7 +20,6 @@
 #include <vector>
 
 #include "genesis/core/error.hpp"
-#include "genesis/core/version.hpp"
 #include "genesis/data/config.hpp"
 #include "genesis/math/vec3.hpp"
 #include "genesis/numerical/integrators.hpp"
@@ -162,6 +162,12 @@ struct ExperimentOutput {
 /// One line of the CSV export of the trajectory.
 /// Columns: step, time, body_index, mass, position_x, position_y,
 /// position_z, velocity_x, velocity_y, velocity_z.
+/// Precondition: every trajectory sample holds exactly
+/// initial_state.masses.size() positions and velocities. Records produced
+/// by the runner and records accepted by the loader satisfy it; the loader
+/// rejects any other record.
 [[nodiscard]] std::string export_trajectory_csv(const ExperimentOutput& record);
 
 } // namespace genesis::data
+
+#endif // GENESIS_DATA_OUTPUT_HPP

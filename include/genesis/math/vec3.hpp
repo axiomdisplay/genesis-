@@ -9,7 +9,8 @@
 // Ownership: a Vec3 is a value type with value semantics. All operations
 // are noexcept and perform no allocation.
 
-#pragma once
+#ifndef GENESIS_MATH_VEC3_HPP
+#define GENESIS_MATH_VEC3_HPP
 
 #include <cmath>
 
@@ -52,12 +53,12 @@ struct Vec3 {
 
 /// Euclidean inner product.
 [[nodiscard]] constexpr double dot(Vec3 a, Vec3 b) noexcept {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
+    return (a.x * b.x) + (a.y * b.y) + (a.z * b.z);
 }
 
 /// Right handed cross product a x b.
 [[nodiscard]] constexpr Vec3 cross(Vec3 a, Vec3 b) noexcept {
-    return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    return Vec3{(a.y * b.z) - (a.z * b.y), (a.z * b.x) - (a.x * b.z), (a.x * b.y) - (a.y * b.x)};
 }
 
 /// Squared Euclidean norm.
@@ -76,3 +77,5 @@ struct Vec3 {
 }
 
 } // namespace genesis::math
+
+#endif // GENESIS_MATH_VEC3_HPP

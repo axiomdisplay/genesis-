@@ -317,6 +317,104 @@ GENESIS_TEST(config, step_count_snaps_to_exact_multiples) {
     GENESIS_CHECK(remainder->planned_steps == 4);
 }
 
+GENESIS_TEST(config, step_count_snaps_to_multiples_from_above) {
+    // 0.07 / 0.01 evaluates to 7.000000000000001 in binary64: one unit in the
+    // last place above the exact multiple. The correction must snap down to
+    // seven steps rather than planning eight, whose end time would exceed
+    // the requested duration by a full step.
+    const auto above = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("time_step = 0.001"), std::string("time_step = 0.001").size(),
+                     "time_step = 0.01");
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 0.07");
+        return parse(text);
+    }();
+    GENESIS_CHECK(above.has_value());
+    GENESIS_CHECK(above->planned_steps == 7);
+    // 0.28 / 0.01 evaluates to 28.000000000000004, the same case further
+    // above the multiple.
+    const auto far_above = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("time_step = 0.001"), std::string("time_step = 0.001").size(),
+                     "time_step = 0.01");
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 0.28");
+        return parse(text);
+    }();
+    GENESIS_CHECK(far_above.has_value());
+    GENESIS_CHECK(far_above->planned_steps == 28);
+}
+
+GENESIS_TEST(config, missing_body_keys_are_rejected) {
+    // A body entry without its velocity must be rejected, not defaulted to
+    // the zero vector (GENESIS section 9.3).
+    const auto without_velocity =
+        parse_replacing("velocity = [0.0, 0.5, 0.0]", "# velocity omitted");
+    GENESIS_CHECK(!without_velocity.has_value());
+    GENESIS_CHECK(without_velocity.error().code == ErrorCode::INVALID_CONFIGURATION);
+    GENESIS_CHECK(without_velocity.error().message.find("velocity") != std::string::npos);
+    // The same holds for a missing position.
+    const auto without_position =
+        parse_replacing("position = [0.5, 0.0, 0.0]", "# position omitted");
+    GENESIS_CHECK(!without_position.has_value());
+    GENESIS_CHECK(without_position.error().code == ErrorCode::INVALID_CONFIGURATION);
+    GENESIS_CHECK(without_position.error().message.find("position") != std::string::npos);
+    // And for a missing mass; the message names the body index.
+    const auto without_mass = parse_replacing("mass = 0.5", "# mass omitted");
+    GENESIS_CHECK(!without_mass.has_value());
+    GENESIS_CHECK(without_mass.error().message.find("mass") != std::string::npos);
+}
+
+GENESIS_TEST(config, integer_leading_zeros_are_rejected) {
+    // TOML 1.0 forbids leading zeros on integers.
+    const auto config = parse_replacing("trajectory_interval = 10", "trajectory_interval = 007");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, strings_reject_unescaped_quotes) {
+    // An unescaped quote inside a quoted value is not the documented
+    // grammar; the one line remains of multi line string syntax is
+    // rejected instead of parsed with different semantics.
+    const auto embedded = parse_replacing("experiment_name = \"two_body_reference\"",
+                                          "experiment_name = \"a\"\"b\"\"");
+    GENESIS_CHECK(!embedded.has_value());
+    GENESIS_CHECK(embedded.error().code == ErrorCode::INVALID_CONFIGURATION);
+    const auto triple = parse_replacing("experiment_name = \"two_body_reference\"",
+                                        "experiment_name = \"\"\"audit\"\"\"\"");
+    GENESIS_CHECK(!triple.has_value());
+    GENESIS_CHECK(triple.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, diagnostics_samples_count_toward_the_size_limit) {
+    // Ten steps with a trajectory interval of ten record two trajectory
+    // samples, and a diagnostics interval of one records eleven diagnostics
+    // samples. With two bodies and a short name the estimate is
+    // 8192 + 2 * (128 + 2 * 160) + 11 * 512 + 2 * 512 = 15744 bytes, so the
+    // limit of 8192 bytes must reject the plan and a limit of 16384 bytes
+    // must accept it.
+    const auto rejected = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 0.01");
+        text += "\n[limits]\nmax_output_file_bytes = 8192\n";
+        return parse(text);
+    }();
+    GENESIS_CHECK(!rejected.has_value());
+    GENESIS_CHECK(rejected.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+    // The same plan with a limit above the estimate is accepted.
+    const auto accepted = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 0.01");
+        text += "\n[limits]\nmax_output_file_bytes = 16384\n";
+        return parse(text);
+    }();
+    GENESIS_CHECK(accepted.has_value());
+    GENESIS_CHECK(accepted->planned_steps == 10);
+}
+
 GENESIS_TEST(config, overflowing_step_ratio_is_rejected) {
     // A finite duration and a finite step whose quotient overflows must be
     // rejected before any integer conversion; it must never plan zero steps

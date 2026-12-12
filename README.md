@@ -6,9 +6,9 @@ contains the first reference module: Newtonian gravitational N body
 dynamics, built on shared infrastructure for vectors, units, integration,
 experiment configuration, and structured output.
 
-The founding specification is [GENESIS.md](GENESIS.md). The engineering
-rules for the implementation are [IC23 standard.md](IC23 standard.md) and
-[Documentation Standard.md](Documentation Standard.md).
+The founding specification is [GENESIS.md](<GENESIS.md>). The engineering
+rules for the implementation are [IC23 standard.md](<IC23 standard.md>) and
+[Documentation Standard.md](<Documentation Standard.md>).
 
 ## Status
 
@@ -44,6 +44,9 @@ sanitizers, is in
 ./build/release/genesis-cli inspect two_body_circular_reference.genesis.json
 python3 examples/python/plot_experiment.py two_body_circular_reference.genesis.json
 ```
+
+The plotting example requires the matplotlib package for Python; the
+engine itself has no Python dependency.
 
 The `run` command writes an experiment record that documents the model,
 the units, the integrator, the build, and every diagnostic definition.

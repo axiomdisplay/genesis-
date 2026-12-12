@@ -2,10 +2,13 @@
 
 #include "genesis/core/log.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <format>
 #include <string>
+#include <string_view>
 
 namespace genesis::core::log {
 

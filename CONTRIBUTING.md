@@ -55,6 +55,6 @@ fixtures are preferred for routine checks.
 ## Changes to formats
 
 Any change to the configuration or output schema requires a schema version
-decision: compatible additions, deprecations, or breaking changes are
-classified before the change is made, and readers reject versions they do
-not support.
+decision. Compatible additions, deprecations, and breaking changes are
+classified before the change is made. Readers reject versions they do not
+support.

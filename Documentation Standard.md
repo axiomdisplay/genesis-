@@ -215,6 +215,10 @@ Exceptions MUST be explicitly documented and justified.
 
 The purpose of compliance is to ensure that readers can understand, verify, and use the information without relying on undocumented assumptions.
 
+### Documented exception: the founding rule sources
+
+The founding specification (GENESIS.md) and the engineering standard (IC23 standard.md) are rule sources with their own published wording. Their text predates and governs this standard, and their role is to be cited, not restyled. The formatting rules of this standard, including the hyphen rule of section 4.10, therefore do not modify those two documents; every other document of the project remains fully subject to this standard.
+
 ## 16. Revision History
 
 | Version | Description |

@@ -10,7 +10,8 @@
 // The schema is versioned. A file whose schema version is not supported is
 // rejected with UNSUPPORTED_SCHEMA as required by GENESIS section 13.4.
 
-#pragma once
+#ifndef GENESIS_DATA_CONFIG_HPP
+#define GENESIS_DATA_CONFIG_HPP
 
 #include <cstdint>
 #include <string>
@@ -41,15 +42,22 @@ struct ResourceLimits {
     std::uint64_t max_output_file_bytes;
 };
 
-/// Default limits. Each value is an explicit safety limit, not a measured
-/// hardware property.
+/// Default resource limits. Each value is an explicit safety limit, not a
+/// measured hardware property, and each one is the documented default of
+/// the limits table in docs/user-guide/configuration-schema.md.
+inline constexpr std::uint64_t DEFAULT_MAX_BODIES = 10000;
+inline constexpr std::uint64_t DEFAULT_MAX_STEPS = 10000000;
+inline constexpr std::uint64_t DEFAULT_MAX_OUTPUT_SAMPLES = 1000000;
+inline constexpr double DEFAULT_MAX_WALL_CLOCK_SECONDS = 600.0;
+inline constexpr std::uint64_t DEFAULT_MAX_OUTPUT_FILE_BYTES = 1073741824ULL; // 2^30
+
 constexpr ResourceLimits default_resource_limits() noexcept {
     return ResourceLimits{
-        10000,        // max_bodies
-        10000000,     // max_steps
-        1000000,      // max_output_samples
-        600.0,        // max_wall_clock_seconds
-        1073741824ULL // max_output_file_bytes, 2^30
+        DEFAULT_MAX_BODIES,
+        DEFAULT_MAX_STEPS,
+        DEFAULT_MAX_OUTPUT_SAMPLES,
+        DEFAULT_MAX_WALL_CLOCK_SECONDS,
+        DEFAULT_MAX_OUTPUT_FILE_BYTES,
     };
 }
 
@@ -114,3 +122,5 @@ struct ExperimentConfig {
 [[nodiscard]] core::Result<ExperimentConfig> parse_experiment_config(std::string_view text);
 
 } // namespace genesis::data
+
+#endif // GENESIS_DATA_CONFIG_HPP

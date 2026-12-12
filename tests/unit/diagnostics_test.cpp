@@ -122,7 +122,8 @@ GENESIS_TEST(diagnostics, softened_potential_matches_force_law) {
 }
 
 GENESIS_TEST(diagnostics, minimum_separation_over_three_bodies) {
-    // Placements: pair distances 1 (0,1), 5 (0,2), 4 (1,2); minimum is 1.
+    // Placements: pair distances 1 (0,1), 5 (0,2), and the square root of
+    // 26 (1,2); minimum is 1.
     std::vector<Body> bodies{
         Body{1.0, Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
         Body{1.0, Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},

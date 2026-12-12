@@ -14,10 +14,10 @@
 // input produces a clear error and is never silently replaced with
 // defaults.
 
-#pragma once
+#ifndef GENESIS_PHYSICS_GRAVITY_MODEL_HPP
+#define GENESIS_PHYSICS_GRAVITY_MODEL_HPP
 
 #include <span>
-#include <vector>
 
 #include "genesis/core/error.hpp"
 #include "genesis/math/vec3.hpp"
@@ -61,3 +61,5 @@ struct GravityParameters {
                                                const GravityParameters& parameters);
 
 } // namespace genesis::physics::gravity
+
+#endif // GENESIS_PHYSICS_GRAVITY_MODEL_HPP

@@ -11,7 +11,8 @@
 // universal accuracy criterion; every call site must justify its tolerance
 // values.
 
-#pragma once
+#ifndef GENESIS_MATH_TOLERANCE_HPP
+#define GENESIS_MATH_TOLERANCE_HPP
 
 #include <cmath>
 #include <limits>
@@ -53,3 +54,5 @@ struct Tolerance {
 }
 
 } // namespace genesis::math
+
+#endif // GENESIS_MATH_TOLERANCE_HPP

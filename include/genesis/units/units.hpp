@@ -10,7 +10,8 @@
 // convention is metadata that gives the numbers their physical meaning and
 // drives every label written to output.
 
-#pragma once
+#ifndef GENESIS_UNITS_UNITS_HPP
+#define GENESIS_UNITS_UNITS_HPP
 
 #include <cstdint>
 #include <string_view>
@@ -94,3 +95,5 @@ constexpr UnitConvention si_convention() noexcept {
 }
 
 } // namespace genesis::units
+
+#endif // GENESIS_UNITS_UNITS_HPP

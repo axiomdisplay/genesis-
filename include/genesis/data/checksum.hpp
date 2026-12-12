@@ -6,7 +6,8 @@
 // the reference in docs/user-guide/output-format.md. Cryptographic needs
 // must use established implementations, as required by IC23 section 11.4.
 
-#pragma once
+#ifndef GENESIS_DATA_CHECKSUM_HPP
+#define GENESIS_DATA_CHECKSUM_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -36,3 +37,5 @@ inline constexpr std::string_view CHECKSUM_ALGORITHM_ID = "fnv1a64";
 [[nodiscard]] core::Result<std::uint64_t> fnv1a64_file(std::string_view path);
 
 } // namespace genesis::data
+
+#endif // GENESIS_DATA_CHECKSUM_HPP

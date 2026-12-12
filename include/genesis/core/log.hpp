@@ -9,9 +9,9 @@
 // single atomic level value. This component is not thread safe for
 // concurrent writes; the GENESIS 0.1.0 execution layer is single threaded.
 
-#pragma once
+#ifndef GENESIS_CORE_LOG_HPP
+#define GENESIS_CORE_LOG_HPP
 
-#include <atomic>
 #include <cstdint>
 #include <string_view>
 
@@ -60,3 +60,5 @@ inline void trace(std::string_view component, std::string_view message) {
 }
 
 } // namespace genesis::core::log
+
+#endif // GENESIS_CORE_LOG_HPP

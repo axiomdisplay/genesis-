@@ -2,8 +2,8 @@
 
 **Status:** Accepted
 **Date:** 2026-12-13
-**Supersedes:** GENESIS.md ADR-001 (C++20 proposal) for the implemented
-code
+**Supersedes:** the C++20 baseline proposed by GENESIS.md version 0.1.0
+(ADR-001), since revised to C++23 by GENESIS.md version 0.2.0
 
 ## Context
 

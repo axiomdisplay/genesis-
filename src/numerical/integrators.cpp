@@ -8,7 +8,19 @@
 #include "genesis/numerical/integrators.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <expected>
 #include <format>
+#include <ranges>
+#include <span>
+#include <string_view>
+#include <utility>
+#include <variant>
+
+#include "genesis/core/error.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/physics/gravity/force.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 namespace genesis::numerical {
 
@@ -131,10 +143,13 @@ core::VoidResult VelocityVerlet::step(std::span<physics::gravity::Body> bodies,
                                       physics::gravity::DirectForceEvaluator& evaluator) {
     if (current_accelerations_.empty()) {
         // First step: evaluate the acceleration field at the current
-        // positions and keep it for the position update.
+        // positions and keep it for the position update. The buffer stays
+        // empty until the evaluation succeeds, so an empty buffer always
+        // marks an unevaluated field.
         current_accelerations_.assign(bodies.size(), math::Vec3{});
         if (const core::VoidResult evaluation = evaluator.evaluate(bodies, current_accelerations_);
             !evaluation.has_value()) {
+            current_accelerations_.clear();
             return evaluation;
         }
     } else if (const core::VoidResult buffer_check =
@@ -143,21 +158,20 @@ core::VoidResult VelocityVerlet::step(std::span<physics::gravity::Body> bodies,
         return buffer_check;
     }
     const double half_step_squared = 0.5 * time_step_ * time_step_;
-    for (std::size_t index = 0; index < bodies.size(); ++index) {
-        physics::gravity::Body& body = bodies[index];
-        body.position = body.position + body.velocity * time_step_ +
-                        current_accelerations_[index] * half_step_squared;
+    for (auto&& [body, acceleration] : std::views::zip(bodies, current_accelerations_)) {
+        body.position =
+            body.position + (body.velocity * time_step_) + (acceleration * half_step_squared);
     }
     next_accelerations_.assign(bodies.size(), math::Vec3{});
     if (const core::VoidResult evaluation = evaluator.evaluate(bodies, next_accelerations_);
         !evaluation.has_value()) {
+        next_accelerations_.clear();
         return evaluation;
     }
     const double half_step = 0.5 * time_step_;
-    for (std::size_t index = 0; index < bodies.size(); ++index) {
-        physics::gravity::Body& body = bodies[index];
-        body.velocity = body.velocity +
-                        (current_accelerations_[index] + next_accelerations_[index]) * half_step;
+    for (auto&& [body, current, next] :
+         std::views::zip(bodies, current_accelerations_, next_accelerations_)) {
+        body.velocity = body.velocity + ((current + next) * half_step);
     }
     current_accelerations_.swap(next_accelerations_);
     return {};
@@ -183,12 +197,14 @@ core::VoidResult SemiImplicitEuler::step(std::span<physics::gravity::Body> bodie
     }
     if (const core::VoidResult evaluation = evaluator.evaluate(bodies, accelerations_);
         !evaluation.has_value()) {
+        // The buffer stays empty after a failed evaluation, so a later call
+        // re evaluates instead of using zeros.
+        accelerations_.clear();
         return evaluation;
     }
-    for (std::size_t index = 0; index < bodies.size(); ++index) {
-        physics::gravity::Body& body = bodies[index];
-        body.velocity = body.velocity + accelerations_[index] * time_step_;
-        body.position = body.position + body.velocity * time_step_;
+    for (auto&& [body, acceleration] : std::views::zip(bodies, accelerations_)) {
+        body.velocity = body.velocity + (acceleration * time_step_);
+        body.position = body.position + (body.velocity * time_step_);
     }
     return {};
 }
@@ -213,12 +229,14 @@ core::VoidResult ExplicitEuler::step(std::span<physics::gravity::Body> bodies,
     }
     if (const core::VoidResult evaluation = evaluator.evaluate(bodies, accelerations_);
         !evaluation.has_value()) {
+        // The buffer stays empty after a failed evaluation, so a later call
+        // re evaluates instead of using zeros.
+        accelerations_.clear();
         return evaluation;
     }
-    for (std::size_t index = 0; index < bodies.size(); ++index) {
-        physics::gravity::Body& body = bodies[index];
-        body.position = body.position + body.velocity * time_step_;
-        body.velocity = body.velocity + accelerations_[index] * time_step_;
+    for (auto&& [body, acceleration] : std::views::zip(bodies, accelerations_)) {
+        body.position = body.position + (body.velocity * time_step_);
+        body.velocity = body.velocity + (acceleration * time_step_);
     }
     return {};
 }

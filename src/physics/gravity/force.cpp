@@ -13,9 +13,32 @@
 #include "genesis/physics/gravity/force.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
+#include <limits>
+#include <span>
+
+#include "genesis/core/error.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 namespace genesis::physics::gravity {
+
+namespace {
+
+/// Saturating addition for the observational counters. A run that could
+/// push them past the 64 bit range cannot complete within any configured
+/// wall clock limit, and saturating keeps the statistic honest instead of
+/// wrapping (IC23 section 9.4).
+[[nodiscard]] constexpr std::uint64_t saturating_add(std::uint64_t value,
+                                                     std::uint64_t addend) noexcept {
+    constexpr std::uint64_t MAX = std::numeric_limits<std::uint64_t>::max();
+    return value > MAX - addend ? MAX : value + addend;
+}
+
+} // namespace
 
 DirectForceEvaluator::DirectForceEvaluator(GravityParameters parameters) noexcept
     : parameters_(parameters) {}
@@ -29,12 +52,15 @@ core::VoidResult DirectForceEvaluator::evaluate(std::span<const Body> bodies,
                                          "system holds {} bodies.",
                                          accelerations.size(), bodies.size())));
     }
-    ++evaluations_;
     const auto body_count = static_cast<std::uint64_t>(bodies.size());
-    pair_interactions_ += body_count * (body_count == 0 ? 0 : body_count - 1);
+    const std::uint64_t interactions = body_count * (body_count == 0 ? 0 : body_count - 1);
     const double softening_squared = parameters_.softening_length * parameters_.softening_length;
     const bool exact_model = parameters_.softening_length == 0.0;
 
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    // Both loop conditions bound their indices; the target index names the
+    // body in the error messages, and the source index names the other
+    // body of the singular pair.
     for (std::size_t target = 0; target < bodies.size(); ++target) {
         Vec3 acceleration{0.0, 0.0, 0.0};
         const Body& target_body = bodies[target];
@@ -56,8 +82,12 @@ core::VoidResult DirectForceEvaluator::evaluate(std::span<const Body> bodies,
             const double denominator = squared_distance + softening_squared;
             const double inverse_cubed_distance = 1.0 / (denominator * std::sqrt(denominator));
             acceleration =
-                acceleration + separation * (parameters_.gravitational_constant *
-                                             bodies[source].mass * inverse_cubed_distance);
+                acceleration +
+                separation *
+                    (parameters_.gravitational_constant *
+                     bodies[source]
+                         .mass * // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+                     inverse_cubed_distance);
         }
         if (!math::is_finite(acceleration)) {
             return std::unexpected(core::make_error(
@@ -68,6 +98,15 @@ core::VoidResult DirectForceEvaluator::evaluate(std::span<const Body> bodies,
         }
         accelerations[target] = acceleration;
     }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    // The counters record accepted work only: a call that fails part way
+    // through the loop does not count as an evaluation and does not count
+    // its interactions. One evaluation of N bodies accounts for
+    // N * (N - 1) ordered pair interactions; the per evaluation product is
+    // bounded because a body entry needs at least fifty bytes of text in
+    // the size limited configuration file.
+    ++evaluations_;
+    pair_interactions_ = saturating_add(pair_interactions_, interactions);
     return {};
 }
 

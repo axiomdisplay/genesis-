@@ -11,13 +11,13 @@
 // returned by diagnostic_definitions, which are also written to experiment
 // output (GENESIS section 9.8).
 
-#pragma once
+#ifndef GENESIS_PHYSICS_GRAVITY_DIAGNOSTICS_HPP
+#define GENESIS_PHYSICS_GRAVITY_DIAGNOSTICS_HPP
 
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "genesis/core/error.hpp"
 #include "genesis/math/vec3.hpp"
@@ -64,9 +64,10 @@ struct DiagnosticDefinition {
 
 /// Computes one diagnostic sample. The accelerations buffer must match the
 /// body count and hold the accelerations of the current positions; callers
-/// obtain it from DirectForceEvaluator. Complexity is O(N^2) for the
-/// potential energy and the minimum separation, O(N) otherwise, with no
-/// allocation. Returns INVALID_INPUT when the buffer sizes differ.
+/// obtain it from DirectForceEvaluator. One fused O(N^2) pass over the
+/// unordered body pairs computes the potential energy and the minimum
+/// separation; the remaining quantities are O(N). No allocation happens.
+/// Returns INVALID_INPUT when the buffer sizes differ.
 [[nodiscard]] core::Result<DiagnosticsSnapshot>
 compute_diagnostics(std::span<const Body> bodies, const GravityParameters& parameters,
                     std::span<const Vec3> accelerations);
@@ -77,3 +78,5 @@ compute_diagnostics(std::span<const Body> bodies, const GravityParameters& param
                                                  const units::UnitConvention& convention);
 
 } // namespace genesis::physics::gravity
+
+#endif // GENESIS_PHYSICS_GRAVITY_DIAGNOSTICS_HPP

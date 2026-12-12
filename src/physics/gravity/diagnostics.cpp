@@ -18,8 +18,19 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <expected>
 #include <format>
 #include <limits>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "genesis/core/error.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/physics/gravity/model.hpp"
+#include "genesis/units/units.hpp"
 
 namespace genesis::physics::gravity {
 
@@ -70,6 +81,10 @@ core::Result<DiagnosticsSnapshot> compute_diagnostics(std::span<const Body> bodi
     snapshot.potential_energy = 0.0;
     snapshot.max_acceleration_magnitude = 0.0;
 
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    // The loop condition bounds every index; the body index names the
+    // body in the error messages of the evaluator contract, and the
+    // buffer sizes were checked equal above.
     for (std::size_t index = 0; index < bodies.size(); ++index) {
         const Body& body = bodies[index];
         snapshot.total_mass += body.mass;
@@ -77,28 +92,25 @@ core::Result<DiagnosticsSnapshot> compute_diagnostics(std::span<const Body> bodi
         snapshot.total_linear_momentum = snapshot.total_linear_momentum + momentum;
         snapshot.total_angular_momentum =
             snapshot.total_angular_momentum + math::cross(body.position, momentum);
-        snapshot.kinetic_energy += 0.5 * body.mass * math::squared_norm(body.velocity);
+        snapshot.kinetic_energy += (0.5 * body.mass) * math::squared_norm(body.velocity);
+        // The buffer sizes were checked equal above, so the index is in
+        // range for the accelerations as well.
         snapshot.max_acceleration_magnitude =
             std::max(snapshot.max_acceleration_magnitude, math::norm(accelerations[index]));
     }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
-    if (bodies.size() >= 2) {
-        double min_separation = std::numeric_limits<double>::infinity();
-        for (std::size_t i = 0; i < bodies.size(); ++i) {
-            for (std::size_t j = i + 1; j < bodies.size(); ++j) {
-                const math::Vec3 separation = bodies[j].position - bodies[i].position;
-                const double squared_distance = math::dot(separation, separation);
-                if (squared_distance < min_separation * min_separation) {
-                    min_separation = std::sqrt(squared_distance);
-                }
-            }
-        }
-        snapshot.min_pairwise_separation = min_separation;
-    } else {
-        snapshot.min_pairwise_separation = std::nullopt;
-    }
-
+    // One fused pass over the unordered body pairs computes the potential
+    // energy and the minimum pairwise separation together; both quantities
+    // need the same pair separation, so a second pass would recompute it
+    // (IC23 section 2.3). The separation of the closest pair is squared
+    // during the loop and takes its single square root afterwards, which is
+    // bit for bit the value the minimum of the individual roots produces.
     const double softening_squared = parameters.softening_length * parameters.softening_length;
+    double min_squared_separation = std::numeric_limits<double>::infinity();
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    // Both loop conditions bound their indices, which name the bodies in
+    // the error message.
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         for (std::size_t j = i + 1; j < bodies.size(); ++j) {
             const math::Vec3 separation = bodies[j].position - bodies[i].position;
@@ -110,10 +122,17 @@ core::Result<DiagnosticsSnapshot> compute_diagnostics(std::span<const Body> bodi
                                 "point mass potential is singular there.",
                                 i, j)));
             }
+            min_squared_separation = std::min(min_squared_separation, squared_distance);
             const double denominator = std::sqrt(squared_distance + softening_squared);
             snapshot.potential_energy -=
-                parameters.gravitational_constant * bodies[i].mass * bodies[j].mass / denominator;
+                (parameters.gravitational_constant * bodies[i].mass * bodies[j].mass) / denominator;
         }
+    }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    if (bodies.size() >= 2) {
+        snapshot.min_pairwise_separation = std::sqrt(min_squared_separation);
+    } else {
+        snapshot.min_pairwise_separation = std::nullopt;
     }
     snapshot.total_energy = snapshot.kinetic_energy + snapshot.potential_energy;
     return snapshot;

@@ -5,8 +5,18 @@
 // case continues, so one run reports every failure. Floating point
 // comparisons use the documented tolerance policy of GENESIS section 7.4,
 // and each call site justifies its tolerance values.
+//
+// Deviation record, following IC23 section 17: the assertions are macro
+// based functions, which IC23 section 2.1 restricts. The rule identifier
+// is IC23 2.1; the justification is that assertions require the file, the
+// line, and the stringized condition of their call site, which only the
+// preprocessor can capture; the alternatives, function templates, cannot
+// provide them; the scope is limited to the test assertions of this
+// header; and the deviation is re evaluated together with the harness
+// decision of ADR-012, which this framework implements.
 
-#pragma once
+#ifndef GENESIS_TEST_SUPPORT_TEST_FRAMEWORK_HPP
+#define GENESIS_TEST_SUPPORT_TEST_FRAMEWORK_HPP
 
 #include <cmath>
 #include <cstdio>
@@ -95,11 +105,15 @@ struct Registrar {
     do {                                                                                           \
         const double genesis_value = static_cast<double>(value);                                   \
         const double genesis_reference = static_cast<double>(reference);                           \
+        const double genesis_atol = static_cast<double>(atol);                                     \
+        const double genesis_rtol = static_cast<double>(rtol);                                     \
         const double genesis_difference = std::abs(genesis_value - genesis_reference);             \
-        if (!(genesis_difference <= (atol) + (rtol) * std::abs(genesis_reference))) {              \
+        if (!(genesis_difference <= genesis_atol + genesis_rtol * std::abs(genesis_reference))) {  \
             ++genesis::test::failure_count();                                                      \
             std::printf("  failure at %s:%d in %s: %.17g differs from %.17g by %.3g\n", __FILE__,  \
                         __LINE__, genesis::test::current_case(), genesis_value, genesis_reference, \
                         genesis_difference);                                                       \
         }                                                                                          \
     } while (false)
+
+#endif // GENESIS_TEST_SUPPORT_TEST_FRAMEWORK_HPP

@@ -3,7 +3,13 @@
 #include "genesis/physics/gravity/model.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <expected>
 #include <format>
+#include <span>
+
+#include "genesis/core/error.hpp"
+#include "genesis/math/vec3.hpp"
 
 namespace genesis::physics::gravity {
 
@@ -28,7 +34,10 @@ core::VoidResult validate_bodies(std::span<const Body> bodies) {
             core::make_error(core::ErrorCode::INVALID_INPUT, "At least one body is required."));
     }
     for (std::size_t index = 0; index < bodies.size(); ++index) {
-        const Body& body = bodies[index];
+        // The loop condition bounds the index; the index itself names the
+        // offending body in the error messages.
+        const Body& body =
+            bodies[index]; // NOLINT(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
         if (!std::isfinite(body.mass) || body.mass <= 0.0) {
             return std::unexpected(core::make_error(
                 core::ErrorCode::INVALID_INPUT,

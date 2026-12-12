@@ -14,13 +14,16 @@
 //   6 resource limit exceeded.
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <numbers>
 #include <print>
 #include <span>
@@ -37,7 +40,9 @@
 #include "genesis/data/config.hpp"
 #include "genesis/data/output.hpp"
 #include "genesis/experiment/runner.hpp"
+#include "genesis/math/vec3.hpp"
 #include "genesis/numerical/integrators.hpp"
+#include "genesis/physics/gravity/model.hpp"
 #include "genesis/units/units.hpp"
 
 namespace {
@@ -101,6 +106,42 @@ void print_usage() {
         }
     }
     return text;
+}
+
+// Benchmark configuration of ADR-015: one hundred fixed steps at a step
+// size of one thousandth, sampled every fifty steps.
+constexpr double BENCHMARK_TIME_STEP = 0.001;
+constexpr double BENCHMARK_DURATION = 0.1;
+constexpr std::uint64_t BENCHMARK_INTERVAL = 50;
+constexpr std::uint64_t BENCHMARK_STEPS = 100;
+// The published figure eight initial conditions of Chenciner and Montgomery
+// (2000), cited in examples/gravity/three_body_figure_eight.toml.
+constexpr double FIGURE_EIGHT_POSITION_X = 0.97000436;
+constexpr double FIGURE_EIGHT_POSITION_Y = 0.24308753;
+constexpr double FIGURE_EIGHT_VELOCITY_X = 0.4662036850;
+constexpr double FIGURE_EIGHT_VELOCITY_Y = 0.4323657300;
+constexpr double FIGURE_EIGHT_CENTER_VELOCITY_X = 0.93240737;
+constexpr double FIGURE_EIGHT_CENTER_VELOCITY_Y = 0.86473146;
+// The ring cases place bodies on a circle with a height perturbation whose
+// amplitude keeps every pairwise separation nonzero over the benchmark
+// interval; the harmonic triple spacing breaks planar symmetry.
+constexpr double RING_HEIGHT_AMPLITUDE = 0.1;
+constexpr double RING_HEIGHT_HARMONIC = 3.0;
+
+/// Reports the exception of the command boundary without letting another
+/// one escape. The empty catch is deliberate: reporting the failure of
+/// the failure reporter cannot succeed, and rethrowing would terminate the
+/// process during shutdown reporting.
+void report_unexpected_failure(const std::exception* exception) noexcept {
+    try {
+        if (exception != nullptr) {
+            std::println(stderr, "error: An unexpected failure occurred: {}", exception->what());
+        } else {
+            std::println(stderr, "error: An unexpected failure occurred.");
+        }
+    } catch (...) { // NOLINT(bugprone-empty-catch)
+        // No further reporting path exists.
+    }
 }
 
 [[nodiscard]] int report_error(const core::Error& error) {
@@ -233,13 +274,22 @@ struct LoadedConfig {
     return EXIT_SUCCESS_CODE;
 }
 
-[[nodiscard]] int command_export(const std::string& path, const std::string& output_path) {
+// Local exception from bugprone-easily-swapped-parameters: the parameter
+// pair follows the documented command order: the input
+// record path, then the output path. The call sites are fixed and the
+// usage text documents the order.
+[[nodiscard]] int command_export(const std::string& path, // NOLINT
+                                 const std::string& output_path) {
     const core::Result<data::ExperimentOutput> record = data::load_experiment_output(path);
     if (!record.has_value()) {
         return report_error(record.error());
     }
     const std::string csv = data::export_trajectory_csv(*record);
-    const std::string temporary_path = std::format("{}.tmp", output_path);
+    // The temporary path carries a timestamp so that concurrent exports to
+    // the same output path do not share a temporary file, mirroring the
+    // record writer.
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::string temporary_path = std::format("{}.tmp{}", output_path, tick);
     {
         std::ofstream file{temporary_path, std::ios::binary | std::ios::trunc};
         if (!file.is_open()) {
@@ -280,18 +330,18 @@ struct LoadedConfig {
     config.unit_convention = genesis::units::si_convention();
     config.model_parameters = physics::gravity::GravityParameters{1.0, 0.0};
     config.solver_method = numerical::IntegratorKind::VELOCITY_VERLET;
-    config.time_step = 0.001;
-    config.duration = 0.1;
-    config.trajectory_interval = 50;
-    config.diagnostics_interval = 50;
+    config.time_step = BENCHMARK_TIME_STEP;
+    config.duration = BENCHMARK_DURATION;
+    config.trajectory_interval = BENCHMARK_INTERVAL;
+    config.diagnostics_interval = BENCHMARK_INTERVAL;
     config.output_format = "json";
     config.backend = "cpu";
     config.precision = "float64";
     config.threads = 1;
     config.limits = data::default_resource_limits();
     config.bodies = std::move(bodies);
-    config.planned_steps = 100;
-    config.planned_samples = 3;
+    config.planned_steps = BENCHMARK_STEPS;
+    config.planned_samples = (BENCHMARK_STEPS / BENCHMARK_INTERVAL) + 2;
     return config;
 }
 
@@ -312,19 +362,24 @@ struct LoadedConfig {
         return bodies;
     }
     if (count == 3) {
-        bodies.push_back(physics::gravity::Body{1.0, Vec3{-0.97000436, 0.24308753, 0.0},
-                                                Vec3{0.4662036850, 0.4323657300, 0.0}});
-        bodies.push_back(physics::gravity::Body{1.0, Vec3{0.97000436, -0.24308753, 0.0},
-                                                Vec3{0.4662036850, 0.4323657300, 0.0}});
-        bodies.push_back(
-            physics::gravity::Body{1.0, Vec3{0.0, 0.0, 0.0}, Vec3{-0.93240737, -0.86473146, 0.0}});
+        bodies.push_back(physics::gravity::Body{
+            1.0, Vec3{-FIGURE_EIGHT_POSITION_X, FIGURE_EIGHT_POSITION_Y, 0.0},
+            Vec3{FIGURE_EIGHT_VELOCITY_X, FIGURE_EIGHT_VELOCITY_Y, 0.0}});
+        bodies.push_back(physics::gravity::Body{
+            1.0, Vec3{FIGURE_EIGHT_POSITION_X, -FIGURE_EIGHT_POSITION_Y, 0.0},
+            Vec3{FIGURE_EIGHT_VELOCITY_X, FIGURE_EIGHT_VELOCITY_Y, 0.0}});
+        bodies.push_back(physics::gravity::Body{
+            1.0, Vec3{0.0, 0.0, 0.0},
+            Vec3{-FIGURE_EIGHT_CENTER_VELOCITY_X, -FIGURE_EIGHT_CENTER_VELOCITY_Y, 0.0}});
         return bodies;
     }
     for (std::size_t index = 0; index < count; ++index) {
         const double angle =
-            2.0 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(count);
+            (2.0 * std::numbers::pi * static_cast<double>(index)) / static_cast<double>(count);
         bodies.push_back(physics::gravity::Body{
-            1.0, Vec3{std::cos(angle), std::sin(angle), 0.1 * std::sin(3.0 * angle)},
+            1.0,
+            Vec3{std::cos(angle), std::sin(angle),
+                 RING_HEIGHT_AMPLITUDE * std::sin(RING_HEIGHT_HARMONIC * angle)},
             Vec3{0.0, 0.0, 0.0}});
     }
     return bodies;
@@ -336,8 +391,14 @@ struct LoadedConfig {
     // remain available through a configuration with raised limits.
     constexpr std::array BENCHMARK_SIZES = {std::size_t{2}, std::size_t{3}, std::size_t{10},
                                             std::size_t{100}};
+    const core::BuildInfo build = core::current_build_info();
     std::println("genesis gravity benchmark, software {} ({})", core::GENESIS_VERSION,
-                 core::current_build_info().git_commit);
+                 build.git_commit);
+    // The identity lines make every printout self contained, as required by
+    // GENESIS.md section 21.1 for a performance claim.
+    std::println("compiler {} {}, build {}, operating system {}, target {}", build.compiler,
+                 build.compiler_version, build.build_type, build.operating_system,
+                 build.target_processor);
     std::println("backend cpu, precision float64, integrator velocity_verlet, "
                  "time step 0.001, 100 steps per case.");
     std::println("Record the hardware, operating system, and load of this machine "
@@ -370,27 +431,44 @@ struct LoadedConfig {
     return EXIT_SUCCESS_CODE;
 }
 
-[[nodiscard]] int dispatch(std::span<const char* const> arguments) {
+/// Reads one command argument by position. Every caller checks the
+/// argument count before the call: the command branches test the size, and
+/// the option loops test the upper bound. The argument span is fixed by the
+/// operating system at process start, so it cannot change size.
+[[nodiscard]] std::string_view argument_at(std::span<const char* const> arguments,
+                                           std::size_t index) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    return arguments[index];
+    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+}
+
+// The command dispatch maps the documented usage text to one handler per
+// command; its measured complexity reflects the documented command set.
+[[nodiscard]] int dispatch( // NOLINT(readability-function-cognitive-complexity)
+    std::span<const char* const> arguments) {
     if (arguments.empty()) {
         print_usage();
         return EXIT_INVALID_CONFIGURATION_CODE;
     }
-    const std::string_view command = arguments[0];
+    // The empty check above bounds the first argument read.
+    const std::string_view command = argument_at(arguments, 0);
     if (command == "--version") {
         return command_version();
     }
     if (command == "validate" && arguments.size() == 2) {
-        return command_validate(arguments[1]);
+        return command_validate(std::string{argument_at(arguments, 1)});
     }
     if (command == "run" && arguments.size() >= 2) {
         std::string output_path;
         std::string_view log_level;
         for (std::size_t index = 2; index < arguments.size(); index += 2) {
-            if (const std::string_view option = arguments[index];
-                option == "--output" && index + 1 < arguments.size()) {
-                output_path = arguments[index + 1];
+            // The loop condition bounds the option read, and the size guard
+            // bounds the value read; argument_at carries the invariant.
+            const std::string_view option = argument_at(arguments, index);
+            if (option == "--output" && index + 1 < arguments.size()) {
+                output_path = std::string{argument_at(arguments, index + 1)};
             } else if (option == "--log-level" && index + 1 < arguments.size()) {
-                log_level = arguments[index + 1];
+                log_level = argument_at(arguments, index + 1);
             } else {
                 print_usage();
                 return EXIT_INVALID_CONFIGURATION_CODE;
@@ -405,8 +483,10 @@ struct LoadedConfig {
             core::log::set_level(level);
         }
         // The configuration is read and parsed exactly once; the default
-        // output path comes from the parsed experiment name.
-        const core::Result<LoadedConfig> loaded = load_config(arguments[1]);
+        // output path comes from the parsed experiment name. The size
+        // guard of the command branch bounds the second argument read.
+        const core::Result<LoadedConfig> loaded =
+            load_config(std::string{argument_at(arguments, 1)});
         if (!loaded.has_value()) {
             return report_error(loaded.error());
         }
@@ -416,10 +496,9 @@ struct LoadedConfig {
         return command_run(loaded->config, loaded->checksum_hex, output_path);
     }
     if (command == "inspect" && arguments.size() == 2) {
-        return command_inspect(arguments[1]);
+        return command_inspect(std::string{argument_at(arguments, 1)});
     }
-    if (command == "benchmark" && arguments.size() == 2 &&
-        std::string_view{arguments[1]} == "gravity") {
+    if (command == "benchmark" && arguments.size() == 2 && argument_at(arguments, 1) == "gravity") {
         return command_benchmark();
     }
     if (command == "benchmark" && arguments.size() == 1) {
@@ -431,11 +510,13 @@ struct LoadedConfig {
         std::string output_path;
         std::string_view format;
         for (std::size_t index = 2; index < arguments.size(); index += 2) {
-            const std::string_view option = arguments[index];
+            // The loop condition bounds the option read, and the size guard
+            // bounds the value read; argument_at carries the invariant.
+            const std::string_view option = argument_at(arguments, index);
             if (option == "--output" && index + 1 < arguments.size()) {
-                output_path = arguments[index + 1];
+                output_path = std::string{argument_at(arguments, index + 1)};
             } else if (option == "--format" && index + 1 < arguments.size()) {
-                format = arguments[index + 1];
+                format = argument_at(arguments, index + 1);
             } else {
                 print_usage();
                 return EXIT_INVALID_CONFIGURATION_CODE;
@@ -449,9 +530,10 @@ struct LoadedConfig {
             return EXIT_INVALID_CONFIGURATION_CODE;
         }
         if (output_path.empty()) {
-            output_path = std::format("{}.csv", fs::path{arguments[1]}.stem().string());
+            output_path = std::format(
+                "{}.csv", fs::path{std::string{argument_at(arguments, 1)}}.stem().string());
         }
-        return command_export(arguments[1], output_path);
+        return command_export(std::string{argument_at(arguments, 1)}, output_path);
     }
     print_usage();
     return EXIT_INVALID_CONFIGURATION_CODE;
@@ -465,13 +547,16 @@ int main(int argc, char* argv[]) {
             return EXIT_INTERNAL_ERROR_CODE;
         }
         const std::span<char* const> all{argv, static_cast<std::size_t>(argc)};
-        return dispatch(argc > 1 ? std::span<const char* const>{all.begin() + 1, all.end()}
+        // subspan builds the argument view without pointer arithmetic; the
+        // empty case is handled explicitly.
+        return dispatch(argc > 1 ? std::span<const char* const>{all.subspan(1)}
                                  : std::span<const char* const>{});
     } catch (const std::exception& exception) {
-        std::println(stderr, "error: An unexpected failure occurred: {}", exception.what());
+        // The reporting helper is noexcept, so no exception escapes main.
+        report_unexpected_failure(&exception);
         return EXIT_INTERNAL_ERROR_CODE;
     } catch (...) {
-        std::println(stderr, "error: An unexpected failure occurred.");
+        report_unexpected_failure(nullptr);
         return EXIT_INTERNAL_ERROR_CODE;
     }
 }

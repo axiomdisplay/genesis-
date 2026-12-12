@@ -20,12 +20,26 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <expected>
 #include <format>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
+#include "genesis/core/error.hpp"
 #include "genesis/core/log.hpp"
 #include "genesis/core/version.hpp"
 #include "genesis/data/checksum.hpp"
+#include "genesis/data/config.hpp"
+#include "genesis/data/output.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/numerical/integrators.hpp"
+#include "genesis/physics/gravity/diagnostics.hpp"
+#include "genesis/physics/gravity/force.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 namespace genesis::experiment {
 
@@ -89,6 +103,10 @@ struct StateVectors {
 
 } // namespace
 
+// The run lifecycle is one documented sequence of states and failure
+// consequences; splitting it would separate the states from their
+// transitions.
+// NOLINTBEGIN(readability-function-cognitive-complexity)
 core::Result<data::ExperimentOutput> run_experiment(const data::ExperimentConfig& config,
                                                     std::string_view input_checksum) {
     // Defense in depth: configuration validation has already accepted this
@@ -146,6 +164,15 @@ core::Result<data::ExperimentOutput> run_experiment(const data::ExperimentConfig
 
     std::vector<physics::gravity::Body> bodies{config.bodies};
     std::vector<math::Vec3> accelerations(bodies.size());
+    // The planned sample counts are known before the loop, so both sample
+    // vectors are reserved once instead of growing by reallocation
+    // (IC23 section 6.1): the initial sample, one per interval, and the
+    // final step when it does not land on the interval.
+    const auto planned_samples = [](std::uint64_t steps, std::uint64_t interval) {
+        return 1 + (steps / interval) + ((steps % interval != 0 && steps > 0) ? 1 : 0);
+    };
+    record.trajectory.reserve(planned_samples(config.planned_steps, config.trajectory_interval));
+    record.diagnostics.reserve(planned_samples(config.planned_steps, config.diagnostics_interval));
     // One snapshot fills both the initial state record and the first
     // trajectory sample; the masses are serialized once in the trajectory
     // block, so the sample stores positions and velocities only.
@@ -275,6 +302,7 @@ core::Result<data::ExperimentOutput> run_experiment(const data::ExperimentConfig
                                               config.experiment_name, executed_steps,
                                               data::completion_status_id(status.kind)));
     return record;
+    // NOLINTEND(readability-function-cognitive-complexity)
 }
 
 } // namespace genesis::experiment

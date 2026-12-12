@@ -3,6 +3,10 @@
 #include "genesis/units/units.hpp"
 
 #include <cmath>
+#include <expected>
+#include <string_view>
+
+#include "genesis/core/error.hpp"
 
 namespace genesis::units {
 

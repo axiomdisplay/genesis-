@@ -2,7 +2,8 @@
 // output parsers. This header is internal to the data layer and is not
 // installed or exported.
 
-#pragma once
+#ifndef GENESIS_DATA_DETAIL_TEXT_UTILITIES_HPP
+#define GENESIS_DATA_DETAIL_TEXT_UTILITIES_HPP
 
 #include <string_view>
 
@@ -15,3 +16,5 @@ namespace genesis::data::detail {
 [[nodiscard]] bool is_valid_utf8(std::string_view text) noexcept;
 
 } // namespace genesis::data::detail
+
+#endif // GENESIS_DATA_DETAIL_TEXT_UTILITIES_HPP

@@ -3,9 +3,34 @@
 #include "json_writer.hpp"
 
 #include <array>
+#include <cassert>
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace genesis::data::detail {
+
+namespace {
+
+// Buffer for one double in the shortest round trip representation. The
+// longest double text needs 24 characters, sign and exponent included.
+constexpr std::size_t DOUBLE_TEXT_CAPACITY = 32;
+// Buffer for one 64 bit integer in decimal notation. Twenty digits cover
+// the largest value.
+constexpr std::size_t UNSIGNED_TEXT_CAPACITY = 24;
+// The number of bits of one hexadecimal digit.
+constexpr unsigned HEX_DIGIT_BITS = 4;
+// The low bit mask of one hexadecimal digit. The mask is unsigned so the
+// escape writer stays in unsigned arithmetic.
+constexpr unsigned HEX_DIGIT_MASK = 0x0F;
+// The smallest code point that must be written as an escaped control
+// sequence: the printable text starts above it.
+constexpr unsigned char ESCAPE_CONTROL_MAX = 0x20;
+
+} // namespace
 
 void JsonWriter::begin_object() {
     write_comma();
@@ -61,13 +86,16 @@ void JsonWriter::string_value(std::string_view value) {
 
 void JsonWriter::number_value(double value) {
     write_comma();
-    // Shortest representation that round trips exactly; the buffer of 32
-    // characters is far above the longest double text of 24 characters,
-    // so the conversion cannot fail. The check documents that contract.
-    std::array<char, 32> text{};
-    const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
+    // Shortest representation that round trips exactly; the buffer
+    // covers the longest double text with a wide margin, so the conversion
+    // cannot fail. The assert enforces that contract in validation builds;
+    // the fallback keeps the text well formed in a release build whose
+    // contract was violated, which cannot happen for finite values.
+    std::array<char, DOUBLE_TEXT_CAPACITY> text{};
+    const auto result = std::to_chars(text.begin(), text.end(), value);
+    assert(result.ec == std::errc{});
     if (result.ec == std::errc{}) {
-        buffer_.append(text.data(), static_cast<std::size_t>(result.ptr - text.data()));
+        buffer_.append(text.begin(), result.ptr);
     } else {
         buffer_.push_back('0');
     }
@@ -78,12 +106,14 @@ void JsonWriter::number_value(double value) {
 
 void JsonWriter::unsigned_value(std::uint64_t value) {
     write_comma();
-    // Twenty decimal digits always fit the buffer of 24 characters, so
-    // the conversion cannot fail.
-    std::array<char, 24> text{};
-    const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
+    // Twenty decimal digits cover every 64 bit value with a wide margin,
+    // so the conversion cannot fail; the assert enforces the contract in
+    // validation builds.
+    std::array<char, UNSIGNED_TEXT_CAPACITY> text{};
+    const auto result = std::to_chars(text.begin(), text.end(), value);
+    assert(result.ec == std::errc{});
     if (result.ec == std::errc{}) {
-        buffer_.append(text.data(), static_cast<std::size_t>(result.ptr - text.data()));
+        buffer_.append(text.begin(), result.ptr);
     } else {
         buffer_.push_back('0');
     }
@@ -129,12 +159,19 @@ void JsonWriter::write_escaped(std::string_view value) {
             buffer_ += "\\f";
             break;
         default:
-            if (static_cast<unsigned char>(character) < 0x20) {
-                static constexpr const char* HEX_DIGITS = "0123456789abcdef";
-                const auto code = static_cast<unsigned char>(character);
+            if (static_cast<unsigned char>(character) < ESCAPE_CONTROL_MAX) {
+                // The hexadecimal digits of the JSON escape syntax; both
+                // indices are masked to a hexadecimal digit, so the size
+                // is fixed by the grammar.
+                static constexpr std::string_view HEX_DIGITS{"0123456789abcdef"};
+                const auto code = static_cast<unsigned>(static_cast<unsigned char>(character));
                 buffer_ += "\\u00";
-                buffer_.push_back(HEX_DIGITS[(code >> 4) & 0x0F]);
-                buffer_.push_back(HEX_DIGITS[code & 0x0F]);
+                // Both indices are masked to a hexadecimal digit, so the
+                // fixed size of the digit table bounds them.
+                // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+                buffer_.push_back(HEX_DIGITS[(code >> HEX_DIGIT_BITS) & HEX_DIGIT_MASK]);
+                buffer_.push_back(HEX_DIGITS[code & HEX_DIGIT_MASK]);
+                // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
             } else {
                 buffer_.push_back(character);
             }

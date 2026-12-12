@@ -6,7 +6,8 @@
 // JSON grammar and raw bytes are assumed to be valid UTF-8. This header is
 // internal to the data layer.
 
-#pragma once
+#ifndef GENESIS_DATA_DETAIL_JSON_WRITER_HPP
+#define GENESIS_DATA_DETAIL_JSON_WRITER_HPP
 
 #include <cstdint>
 #include <string>
@@ -52,3 +53,5 @@ private:
 };
 
 } // namespace genesis::data::detail
+
+#endif // GENESIS_DATA_DETAIL_JSON_WRITER_HPP

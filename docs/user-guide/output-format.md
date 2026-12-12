@@ -58,9 +58,10 @@ version, operating system, target processor, git commit, build type,
 backend, thread count, precision, solver configuration, model parameters,
 unit convention with labels, input checksum with the algorithm identifier,
 start and end timestamps, completion status, and the effective resource
-limits. The build uses no floating point relaxing flags; the warning set
-and optimization settings are fixed by the build guide, so no flag
-depends on the operator.
+limits. The target processor field records the architecture the compiler
+targeted, not the model of the machine that executed the run. The build
+uses no floating point relaxing flags; the warning set and optimization
+settings are fixed by the build guide, so no flag depends on the operator.
 
 Numbers are written in the shortest representation that round trips
 exactly. A save and load cycle therefore reproduces every stored value bit
@@ -115,9 +116,10 @@ build.
 ## Checksums
 
 The provenance holds the checksum of the configuration file and the
-algorithm identifier `fnv1a64`. The checksum is a non cryptographic
-integrity value following the FNV reference specification; it detects
-accidental corruption only.
+algorithm identifier `fnv1a64`. FNV is the Fowler Noll Vo family of
+non cryptographic checksums; this version uses the FNV-1a function with a
+64 bit state. The checksum follows the published FNV reference
+specification and detects accidental corruption only.
 
 ## Reproducibility levels
 

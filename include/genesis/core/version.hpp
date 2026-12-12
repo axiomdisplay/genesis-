@@ -3,7 +3,8 @@
 // The build identity is injected by CMake into the library implementation
 // and recorded in experiment provenance as required by GENESIS section 14.2.
 
-#pragma once
+#ifndef GENESIS_CORE_VERSION_HPP
+#define GENESIS_CORE_VERSION_HPP
 
 #include <string_view>
 
@@ -42,3 +43,5 @@ struct BuildInfo {
 [[nodiscard]] BuildInfo current_build_info() noexcept;
 
 } // namespace genesis::core
+
+#endif // GENESIS_CORE_VERSION_HPP

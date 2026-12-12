@@ -29,5 +29,5 @@ the force evaluator and the integrators.
 3. Instruction level optimization of the force loop, including compiler
    auto vectorization, is evaluated together with the layout under the
    Phase 6 benchmark methodology; no claim about it is made now.
-3. Any future layout change requires benchmark evidence under the rules of
+4. Any future layout change requires benchmark evidence under the rules of
    GENESIS.md section 21 and its own decision record.

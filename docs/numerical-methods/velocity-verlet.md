@@ -5,12 +5,12 @@
 
 ## 1. Name and variant
 
-Velocity Verlet, also called the Störmer Verlet or leapfrog scheme in its
-two form equivalent. The implemented variant evaluates the acceleration at
-the current positions once, advances the positions, evaluates the
-acceleration at the new positions, and then advances the velocities. The
-acceleration at the new positions is cached for the next step, so a steady
-run costs one force evaluation per step.
+Velocity Verlet, also called the Störmer Verlet scheme. It is equivalent to
+the leapfrog written in position and velocity form. The implemented variant
+evaluates the acceleration at the current positions once, advances the
+positions, evaluates the acceleration at the new positions, and then
+advances the velocities. The acceleration at the new positions is cached
+for the next step, so a steady run costs one force evaluation per step.
 
 ## 2. Mathematical problem class
 
@@ -36,11 +36,11 @@ asserts it within a tolerance window around two.
 ## 5. Stability considerations
 
 The method is explicit. For the harmonic oscillator it is stable when the
-step size h satisfies h times the angular frequency omega below two, that
-is h < 2 / omega, which is about a third of the fastest orbital period.
-A step size at or above that bound makes the discrete solution unstable.
-Close encounters raise the required frequency and can demand a much
-smaller step.
+step size h satisfies h times the angular frequency omega below two,
+that is h < 2 / omega. The bound is about a third of the fastest orbital
+period. A step size at or above that bound makes the discrete solution
+unstable. Close encounters raise the required frequency and can demand a
+much smaller step.
 
 ## 6. Conservation and geometric properties
 

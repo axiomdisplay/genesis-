@@ -5,7 +5,8 @@
 // the GENESIS section 17.2 error handling strategy. Exceptions are not
 // thrown by the library.
 
-#pragma once
+#ifndef GENESIS_CORE_ERROR_HPP
+#define GENESIS_CORE_ERROR_HPP
 
 #include <cstdint>
 #include <expected>
@@ -77,26 +78,38 @@ using VoidResult = std::expected<void, Error>;
     return "internal_error";
 }
 
+/// Command line exit codes, the documented contract of GENESIS section
+/// 18.2 and docs/user-guide/build-and-usage.md.
+inline constexpr int EXIT_SUCCESS_CODE = 0;
+inline constexpr int EXIT_INTERNAL_ERROR_CODE = 1;
+inline constexpr int EXIT_INVALID_INPUT_CODE = 2;
+inline constexpr int EXIT_UNSUPPORTED_SCHEMA_CODE = 3;
+inline constexpr int EXIT_NUMERICAL_FAILURE_CODE = 4;
+inline constexpr int EXIT_STORAGE_FAILURE_CODE = 5;
+inline constexpr int EXIT_RESOURCE_LIMIT_CODE = 6;
+
 /// Command line exit code for an error category. The mapping is documented
 /// in docs/user-guide/build-and-usage.md and follows GENESIS section 18.2.
 [[nodiscard]] constexpr int exit_code_for(ErrorCode code) noexcept {
     switch (code) {
     case ErrorCode::INVALID_CONFIGURATION:
     case ErrorCode::INVALID_INPUT:
-        return 2;
+        return EXIT_INVALID_INPUT_CODE;
     case ErrorCode::UNSUPPORTED_SCHEMA:
-        return 3;
+        return EXIT_UNSUPPORTED_SCHEMA_CODE;
     case ErrorCode::NON_FINITE_RESULT:
     case ErrorCode::COINCIDENT_BODIES:
-        return 4;
+        return EXIT_NUMERICAL_FAILURE_CODE;
     case ErrorCode::STORAGE_FAILURE:
-        return 5;
+        return EXIT_STORAGE_FAILURE_CODE;
     case ErrorCode::RESOURCE_LIMIT_EXCEEDED:
-        return 6;
+        return EXIT_RESOURCE_LIMIT_CODE;
     case ErrorCode::INTERNAL_ERROR:
-        return 1;
+        return EXIT_INTERNAL_ERROR_CODE;
     }
-    return 1;
+    return EXIT_INTERNAL_ERROR_CODE;
 }
 
 } // namespace genesis::core
+
+#endif // GENESIS_CORE_ERROR_HPP
