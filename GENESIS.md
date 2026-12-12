@@ -7,7 +7,7 @@
 **Status:** Founding technical specification; proposed architecture\
 **Date:** 2026-12-12\
 **Repository target:** `genesis-engine`\
-**Primary implementation language:** C++20\
+**Primary implementation language:** C++25\
 **Primary experiment interface:** Python\
 **Initial scientific domain:** Newtonian gravitational N-body dynamics\
 **License proposal:** Apache-2.0, subject to dependency and contributor
