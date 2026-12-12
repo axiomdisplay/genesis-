@@ -1,0 +1,355 @@
+// GENESIS unit tests: experiment configuration parsing and validation.
+//
+// The valid reference configuration is the two body circular orbit example
+// documented in examples/gravity/two_body.toml. Invalid variants change one
+// aspect at a time and assert a clear rejection, as required by GENESIS
+// section 9.3: invalid input must never be silently replaced.
+
+#include "test_framework.hpp"
+
+#include <format>
+#include <string>
+
+#include "genesis/core/version.hpp"
+#include "genesis/data/config.hpp"
+
+using genesis::core::ErrorCode;
+using genesis::data::ExperimentConfig;
+using genesis::numerical::IntegratorKind;
+
+namespace {
+
+/// A minimal valid configuration in normalized units with two bodies.
+std::string valid_config() {
+    return R"toml(
+# Reference configuration.
+schema_version = "0.1"
+experiment_name = "two_body_reference"
+model = "gravity.newtonian_nbody"
+
+[units]
+system = "normalized"
+mass_scale = 1.0
+length_scale = 1.0
+time_scale = 1.0
+
+[model.parameters]
+gravitational_constant = 1.0
+softening_length = 0.0
+
+[solver]
+method = "velocity_verlet"
+time_step = 0.001
+duration = 1.0
+
+[output]
+trajectory_interval = 10
+diagnostics_interval = 1
+format = "json"
+
+[execution]
+backend = "cpu"
+precision = "float64"
+threads = 1
+
+[[bodies]]
+mass = 0.5
+position = [0.5, 0.0, 0.0]
+velocity = [0.0, 0.5, 0.0]
+
+[[bodies]]
+mass = 0.5
+position = [-0.5, 0.0, 0.0]
+velocity = [0.0, -0.5, 0.0]
+)toml";
+}
+
+[[nodiscard]] genesis::core::Result<ExperimentConfig> parse(const std::string& text) {
+    return genesis::data::parse_experiment_config(text);
+}
+
+[[nodiscard]] genesis::core::Result<ExperimentConfig> parse_replacing(const std::string& from,
+                                                                      const std::string& to) {
+    std::string text = valid_config();
+    const std::size_t position = text.find(from);
+    GENESIS_CHECK(position != std::string::npos);
+    text.replace(position, from.size(), to);
+    return parse(text);
+}
+
+GENESIS_TEST(config, valid_reference_is_accepted) {
+    const auto config = parse(valid_config());
+    GENESIS_CHECK(config.has_value());
+    GENESIS_CHECK(config->schema_version == genesis::core::CONFIG_SCHEMA_VERSION);
+    GENESIS_CHECK(config->experiment_name == "two_body_reference");
+    GENESIS_CHECK(config->bodies.size() == 2);
+    GENESIS_CHECK(config->planned_steps == 1000);
+    // Initial sample plus every tenth step and the final step.
+    GENESIS_CHECK(config->planned_samples == 101);
+    GENESIS_CHECK(config->solver_method == IntegratorKind::VELOCITY_VERLET);
+}
+
+GENESIS_TEST(config, defaults_are_applied) {
+    std::string text = valid_config();
+    // Drop the optional output and execution tables in one cut.
+    const std::size_t output_begin = text.find("[output]");
+    const std::size_t bodies_begin = text.find("[[bodies]]");
+    GENESIS_CHECK(output_begin != std::string::npos);
+    GENESIS_CHECK(bodies_begin != std::string::npos);
+    text.erase(output_begin, bodies_begin - output_begin);
+    const auto config = parse(text);
+    GENESIS_CHECK(config.has_value());
+    GENESIS_CHECK(config->trajectory_interval == 1);
+    GENESIS_CHECK(config->diagnostics_interval == 1);
+    GENESIS_CHECK(config->output_format == "json");
+    GENESIS_CHECK(config->backend == "cpu");
+    GENESIS_CHECK(config->precision == "float64");
+    GENESIS_CHECK(config->threads == 1);
+    GENESIS_CHECK(config->limits.max_bodies == genesis::data::default_resource_limits().max_bodies);
+    // The method key is optional and defaults to velocity_verlet.
+    auto without_method = parse_replacing("method = \"velocity_verlet\"\n", "");
+    GENESIS_CHECK(without_method.has_value());
+    GENESIS_CHECK(without_method->solver_method == IntegratorKind::VELOCITY_VERLET);
+}
+
+GENESIS_TEST(config, unknown_key_is_rejected) {
+    const auto config =
+        parse_replacing("time_step = 0.001", "time_step = 0.001\nunknown_key = 1.0");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, duplicate_key_is_rejected) {
+    const auto config =
+        parse_replacing("time_step = 0.001", "time_step = 0.001\ntime_step = 0.002");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, duplicate_table_is_rejected) {
+    // A second solver table header appears before the output table.
+    const auto config = parse_replacing("[output]", "[solver]\ntime_step = 0.001\n\n[output]");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, unsupported_schema_is_rejected) {
+    const auto config = parse_replacing("schema_version = \"0.1\"", "schema_version = \"0.2\"");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::UNSUPPORTED_SCHEMA);
+    GENESIS_CHECK(config.error().message.find("0.2") != std::string::npos);
+}
+
+GENESIS_TEST(config, unknown_model_is_rejected) {
+    const auto config =
+        parse_replacing("model = \"gravity.newtonian_nbody\"", "model = \"gravity.relativistic\"");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, non_positive_mass_is_rejected) {
+    const auto config = parse_replacing("mass = 0.5", "mass = 0.0");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_INPUT);
+    const auto negative = parse_replacing("mass = 0.5", "mass = -1.0");
+    GENESIS_CHECK(!negative.has_value());
+    GENESIS_CHECK(negative.error().code == ErrorCode::INVALID_INPUT);
+}
+
+GENESIS_TEST(config, nan_mass_is_rejected) {
+    // std::from_chars accepts the text "nan"; validation must reject it.
+    const auto config = parse_replacing("mass = 0.5", "mass = nan");
+    GENESIS_CHECK(!config.has_value());
+}
+
+GENESIS_TEST(config, non_finite_position_is_rejected) {
+    const auto config = parse_replacing("position = [0.5, 0.0, 0.0]", "position = [inf, 0.0, 0.0]");
+    GENESIS_CHECK(!config.has_value());
+}
+
+GENESIS_TEST(config, wrong_vector_length_is_rejected) {
+    const auto config = parse_replacing("position = [0.5, 0.0, 0.0]", "position = [0.5, 0.0]");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, non_positive_time_step_is_rejected) {
+    const auto config = parse_replacing("time_step = 0.001", "time_step = 0.0");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_INPUT);
+}
+
+GENESIS_TEST(config, negative_duration_is_rejected) {
+    const auto config = parse_replacing("duration = 1.0", "duration = -1.0");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_INPUT);
+}
+
+GENESIS_TEST(config, zero_duration_is_accepted) {
+    const auto config = parse_replacing("duration = 1.0", "duration = 0.0");
+    GENESIS_CHECK(config.has_value());
+    GENESIS_CHECK(config->planned_steps == 0);
+    GENESIS_CHECK(config->planned_samples == 1);
+}
+
+GENESIS_TEST(config, unknown_method_is_rejected) {
+    const auto config =
+        parse_replacing("method = \"velocity_verlet\"", "method = \"runge_kutta_45\"");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, all_methods_are_accepted) {
+    const auto semi =
+        parse_replacing("method = \"velocity_verlet\"", "method = \"semi_implicit_euler\"");
+    GENESIS_CHECK(semi.has_value());
+    GENESIS_CHECK(semi->solver_method == IntegratorKind::SEMI_IMPLICIT_EULER);
+    const auto explicit_euler =
+        parse_replacing("method = \"velocity_verlet\"", "method = \"explicit_euler\"");
+    GENESIS_CHECK(explicit_euler.has_value());
+    GENESIS_CHECK(explicit_euler->solver_method == IntegratorKind::EXPLICIT_EULER);
+}
+
+GENESIS_TEST(config, unknown_backend_is_rejected) {
+    const auto config = parse_replacing("backend = \"cpu\"", "backend = \"cuda\"");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, multiple_threads_are_rejected) {
+    const auto config = parse_replacing("threads = 1", "threads = 4");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, si_units_do_not_take_scales) {
+    std::string text = valid_config();
+    const std::size_t units_begin = text.find("[units]");
+    const std::size_t parameters_begin = text.find("[model.parameters]");
+    text.erase(units_begin, parameters_begin - units_begin);
+    text.insert(units_begin, "[units]\nsystem = \"si\"\n\n");
+    const auto config = parse(text);
+    GENESIS_CHECK(config.has_value());
+    GENESIS_CHECK(config->unit_convention.kind == genesis::units::SystemKind::SI);
+    // Adding scales to an SI configuration must be rejected.
+    std::string with_scales = text;
+    with_scales.replace(with_scales.find("system = \"si\""), std::string("system = \"si\"").size(),
+                        "system = \"si\"\nmass_scale = 2.0");
+    const auto rejected = parse(with_scales);
+    GENESIS_CHECK(!rejected.has_value());
+}
+
+GENESIS_TEST(config, normalized_units_require_scales) {
+    std::string text = valid_config();
+    const std::size_t units_begin = text.find("[units]");
+    const std::size_t parameters_begin = text.find("[model.parameters]");
+    text.erase(units_begin, parameters_begin - units_begin);
+    text.insert(units_begin, "[units]\nsystem = \"normalized\"\n\n");
+    const auto config = parse(text);
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, missing_bodies_are_rejected) {
+    std::string text = valid_config();
+    const std::size_t bodies_begin = text.find("[[bodies]]");
+    GENESIS_CHECK(bodies_begin != std::string::npos);
+    text.erase(bodies_begin);
+    const auto config = parse(text);
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, step_limit_is_enforced) {
+    const auto config =
+        parse_replacing("duration = 1.0", "duration = 100.0\n\n[limits]\nmax_steps = 1000");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+}
+
+GENESIS_TEST(config, sample_limit_is_enforced) {
+    const auto config =
+        parse_replacing("duration = 1.0", "duration = 100.0\n\n[limits]\nmax_output_samples = 10");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+}
+
+GENESIS_TEST(config, body_limit_is_enforced) {
+    std::string text = valid_config();
+    text += "\n[limits]\nmax_bodies = 1\n";
+    const auto limited = parse(text);
+    GENESIS_CHECK(!limited.has_value());
+    GENESIS_CHECK(limited.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+}
+
+GENESIS_TEST(config, invalid_utf8_is_rejected) {
+    std::string text = valid_config();
+    text += "\n# \xFF\xFE comment\n";
+    const auto config = parse(text);
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
+GENESIS_TEST(config, unsupported_syntax_is_rejected) {
+    // Multi line constructs, booleans, dotted keys, and dates are outside
+    // the documented subset.
+    const auto config = parse_replacing("time_step = 0.001", "time_step = true");
+    GENESIS_CHECK(!config.has_value());
+    const auto dotted = parse_replacing("[solver]\n", "[solver]\nsection.key = 1.0\n");
+    GENESIS_CHECK(!dotted.has_value());
+}
+
+GENESIS_TEST(config, error_messages_name_the_line) {
+    const auto config = parse_replacing("time_step = 0.001", "time_step = 0.001\nbogus = 2");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().message.find("Line ") != std::string::npos);
+}
+
+GENESIS_TEST(config, step_count_snaps_to_exact_multiples) {
+    // duration 1.0 with step 0.1 is exactly ten steps; the 4 ulp correction
+    // must not plan eleven.
+    const auto config = parse_replacing("time_step = 0.001", "time_step = 0.1");
+    GENESIS_CHECK(config.has_value());
+    GENESIS_CHECK(config->planned_steps == 10);
+    // 1.0 / 0.3 is not close to an integer, so four steps are planned.
+    const auto remainder = parse_replacing("time_step = 0.001", "time_step = 0.3");
+    GENESIS_CHECK(remainder.has_value());
+    GENESIS_CHECK(remainder->planned_steps == 4);
+}
+
+GENESIS_TEST(config, overflowing_step_ratio_is_rejected) {
+    // A finite duration and a finite step whose quotient overflows must be
+    // rejected before any integer conversion; it must never plan zero steps
+    // silently. Both values pass the documented per key rules.
+    const auto extreme = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("time_step = 0.001"), std::string("time_step = 0.001").size(),
+                     "time_step = 1e-300");
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 1e300");
+        return parse(text);
+    }();
+    GENESIS_CHECK(!extreme.has_value());
+    GENESIS_CHECK(extreme.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+    // A finite but astronomically large quotient is rejected the same way.
+    const auto huge = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("time_step = 0.001"), std::string("time_step = 0.001").size(),
+                     "time_step = 1e-10");
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 1e30");
+        return parse(text);
+    }();
+    GENESIS_CHECK(!huge.has_value());
+    GENESIS_CHECK(huge.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+}
+
+GENESIS_TEST(config, tiny_positive_duration_plans_one_step) {
+    const auto config = parse_replacing("duration = 1.0", "duration = 1e-30");
+    GENESIS_CHECK(config.has_value());
+    GENESIS_CHECK(config->planned_steps == 1);
+}
+
+} // namespace
+
+GENESIS_TEST_MAIN()
