@@ -137,6 +137,9 @@ GENESIS_TEST(roundtrip, provenance_fields_are_present) {
     GENESIS_CHECK(present("\"software_version\""));
     GENESIS_CHECK(present("\"build\""));
     GENESIS_CHECK(present("\"input_checksum\""));
+    GENESIS_CHECK(present("\"reproducibility_target\""));
+    GENESIS_CHECK(present("\"reduction_policy\""));
+    GENESIS_CHECK(present("\"floating_point_flags\""));
     GENESIS_CHECK(present("\"start_timestamp\""));
     GENESIS_CHECK(present("\"end_timestamp\""));
     GENESIS_CHECK(present("\"completion_status\""));

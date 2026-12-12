@@ -96,6 +96,9 @@ void check_round_trip(const ExperimentOutput& original, const ExperimentOutput& 
     GENESIS_CHECK(loaded.time_step == original.time_step);
     GENESIS_CHECK(loaded.planned_steps == original.planned_steps);
     GENESIS_CHECK(loaded.completion.kind == original.completion.kind);
+    GENESIS_CHECK(loaded.reproducibility_target == original.reproducibility_target);
+    GENESIS_CHECK(loaded.reduction_policy == original.reduction_policy);
+    GENESIS_CHECK(loaded.floating_point_flags == original.floating_point_flags);
     GENESIS_CHECK(loaded.completion.detail == original.completion.detail);
     GENESIS_CHECK(loaded.limits.max_bodies == original.limits.max_bodies);
     GENESIS_CHECK(loaded.input_checksum == original.input_checksum);

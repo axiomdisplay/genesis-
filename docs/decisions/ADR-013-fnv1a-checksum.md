@@ -6,7 +6,7 @@
 ## Context
 
 GENESIS.md section 14.2 requires input file hashes in provenance where
-appropriate, and section 13.6 permits checksums for selected artifacts.
+appropriate, and section 13.7 permits checksums for selected artifacts.
 IC23 section 11.4 bans custom cryptographic algorithms and requires
 established implementations for cryptographic needs.
 

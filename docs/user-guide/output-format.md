@@ -75,7 +75,7 @@ for bit, which the round trip test asserts.
 | `experiment.model_parameters` | Gravitational constant and softening length. |
 | `experiment.solver.properties` | Order, fixed step, symplectic, time reversible, explicit, local error estimate, problem class, limitations. |
 | `experiment.execution` | Backend, threads, precision. |
-| `experiment.provenance` | Input checksum, algorithm, timestamps, completion. |
+| `experiment.provenance` | Input checksum, algorithm, timestamps, reproducibility target, reduction policy, floating point flags, completion. |
 | `experiment.resource_limits` | The effective limits of the run. |
 | `experiment.diagnostics_definitions` | Name, formula, assumptions, and units of every diagnostic. |
 
@@ -100,6 +100,17 @@ The record embeds the definition of every diagnostic quantity: its name,
 formula, assumptions, and units in the labels of the experiment
 convention. A reader of the file needs no external document to interpret
 the numbers.
+
+## Reproducibility contract
+
+Following GENESIS.md section 14.4, the record states the reproducibility
+target of the run and the numerical behavior of reductions. For this
+version the target is repeatability for the same executable and hardware,
+and the reduction policy is the serial fixed order evaluation of one
+thread. The floating point flags field is `none`: the build enables no
+relaxing transformations. Validation comparisons therefore use tolerance
+based agreement, with bitwise identity applying to repeated runs of one
+build.
 
 ## Checksums
 

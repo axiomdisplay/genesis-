@@ -7,12 +7,12 @@ code
 
 ## Context
 
-GENESIS.md section 22.1 proposes C++20 as the language baseline and
-records the decision as ADR-001 with status Proposed. The engineering
-standard IC23 mandates ISO C++23 for every production component and
-requires CMake to enforce the selected standard without silent fallback.
-The two founding documents therefore conflict for the implementation, and
-the conflict must be resolved explicitly rather than silently.
+GENESIS.md version 0.1.0 proposed C++20 as the language baseline
+(section 22.1, ADR-001, status Proposed), while the engineering standard
+IC23 mandates ISO C++23 for every production component. The founding
+document settled the conflict with version 0.2.0, which names C++23 as
+the primary implementation language. This record documents the
+implementation decision and the earlier conflict resolution.
 
 ## Decision
 
@@ -24,9 +24,9 @@ formatted output through the standard formatting library.
 
 ## Consequences
 
-1. The affected requirement is the proposed C++20 baseline of GENESIS.md
-   section 22.1; this record supersedes it for the implemented code and
-   the founding document should be updated at its next revision.
+1. The affected requirement was the proposed C++20 baseline of GENESIS.md
+   section 22.1; GENESIS.md version 0.2.0 now specifies C++23, so this
+   record and the founding document agree.
 2. The reason is that IC23 is mandatory and universal for production
    components, and its toolchain rules are written for ISO C++23.
 3. Compatibility: no source interface exists yet that constrains the

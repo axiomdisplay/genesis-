@@ -135,6 +135,12 @@ core::Result<data::ExperimentOutput> run_experiment(const data::ExperimentConfig
     record.input_checksum = std::string{input_checksum};
     record.checksum_algorithm = std::string{data::CHECKSUM_ALGORITHM_ID};
     record.start_timestamp = start_timestamp;
+    // Execution contract of GENESIS.md section 14.4: state the
+    // reproducibility target and the reduction policy explicitly. The
+    // build uses no floating point relaxing flags.
+    record.reproducibility_target = "Repeatability for the same executable and hardware.";
+    record.reduction_policy = "Serial fixed order reduction on one thread.";
+    record.floating_point_flags = "none";
     record.trajectory_interval = config.trajectory_interval;
     record.diagnostics_interval = config.diagnostics_interval;
 

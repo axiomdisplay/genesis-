@@ -4,7 +4,7 @@
 // Loading validates structure, schema version, and value ranges before
 // building the record, so untrusted files cannot drive unbounded
 // allocation. Saving writes to a temporary file and renames it into place,
-// which makes the final path a completion marker (GENESIS section 13.6).
+// which makes the final path a completion marker (GENESIS section 13.7).
 //
 // Loading uses an error accumulating reader: the first failure is
 // remembered, later reads become no operations, and the caller receives
@@ -411,6 +411,12 @@ std::string serialize_experiment_output(const ExperimentOutput& record) {
     writer.string_value(record.start_timestamp);
     writer.key("end_timestamp");
     writer.string_value(record.end_timestamp);
+    writer.key("reproducibility_target");
+    writer.string_value(record.reproducibility_target);
+    writer.key("reduction_policy");
+    writer.string_value(record.reduction_policy);
+    writer.key("floating_point_flags");
+    writer.string_value(record.floating_point_flags);
     writer.key("completion_status");
     writer.string_value(completion_id(record.completion.kind));
     writer.key("completion_detail");
@@ -643,6 +649,9 @@ core::Result<ExperimentOutput> load_experiment_output(std::string_view path) {
     record.checksum_algorithm = reader.text(provenance, "checksum_algorithm");
     record.start_timestamp = reader.text(provenance, "start_timestamp");
     record.end_timestamp = reader.text(provenance, "end_timestamp");
+    record.reproducibility_target = reader.text(provenance, "reproducibility_target");
+    record.reduction_policy = reader.text(provenance, "reduction_policy");
+    record.floating_point_flags = reader.text(provenance, "floating_point_flags");
     const std::string completion = reader.text(provenance, "completion_status");
     if (reader.ok() && !parse_completion_id(completion, record.completion.kind)) {
         return std::unexpected(core::make_error(

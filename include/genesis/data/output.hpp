@@ -4,7 +4,7 @@
 // docs/user-guide/output-format.md. The document carries a schema version;
 // readers reject every version they do not support (GENESIS section 13.4).
 // Files are written to a temporary path and renamed into place, so a file
-// at its final path is a completed write (GENESIS section 13.6).
+// at its final path is a completed write (GENESIS section 13.7).
 //
 // Doubles are written in the shortest representation that round trips
 // exactly, so a save and load cycle reproduces every stored value bit for
@@ -120,6 +120,15 @@ struct ExperimentOutput {
     std::string checksum_algorithm;
     std::string start_timestamp;
     std::string end_timestamp;
+    /// Reproducibility target of the run, following the execution
+    /// contract of GENESIS.md section 14.4: the serial layer promises
+    /// repeatability for the same executable and hardware.
+    std::string reproducibility_target;
+    /// Numerical behavior of reductions: the serial execution layer sums
+    /// in one fixed order on one thread.
+    std::string reduction_policy;
+    /// Floating point relevant compiler flags; empty means none.
+    std::string floating_point_flags;
     CompletionStatus completion;
     BodyRecords initial_state;
     std::optional<BodyRecords> final_state;
