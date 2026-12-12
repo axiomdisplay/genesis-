@@ -1,0 +1,13 @@
+# Build directories created by CMake presets.
+build/
+
+# Local user presets.
+CMakeUserPresets.json
+
+# Experiment outputs produced during manual runs.
+*.genesis.json
+*.genesis.csv
+
+# Editor and operating system artifacts.
+*.swp
+.DS_Store
