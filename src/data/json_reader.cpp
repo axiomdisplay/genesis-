@@ -57,6 +57,9 @@ constexpr unsigned UTF8_THREE_BYTE_PREFIX = 0xE0;
 constexpr unsigned UTF8_FOUR_BYTE_PREFIX = 0xF0;
 constexpr unsigned UTF8_PAYLOAD_BITS = 6;
 constexpr unsigned UTF8_PAYLOAD_MASK = 0x3F;
+/// First code point above the control characters of US ASCII; RFC 8259
+/// requires every code point below it inside a string to be escaped.
+constexpr unsigned CONTROL_LIMIT = 0x20;
 constexpr unsigned UTF8_SHIFT_TWELVE = 12;
 constexpr unsigned UTF8_SHIFT_EIGHTEEN = 18;
 
@@ -206,6 +209,13 @@ void encode_utf8(unsigned code_point, std::string& value) {
             return value;
         }
         if (character != '\\') {
+            // RFC 8259 requires every control character inside a string
+            // to be escaped; the raw form is rejected so the reader accepts
+            // only the documents the format defines.
+            if (static_cast<unsigned char>(character) < CONTROL_LIMIT) {
+                return std::unexpected(
+                    cursor.failure("A string contains a raw control character."));
+            }
             value.push_back(character);
             cursor.advance();
             continue;
@@ -339,6 +349,15 @@ void encode_utf8(unsigned code_point, std::string& value) {
         core::Result<JsonValue> member = parse_value(cursor, depth + 1, value_count);
         if (!member.has_value()) {
             return std::unexpected(member.error());
+        }
+        // RFC 8259 requires object member names to be unique; a duplicate
+        // is rejected instead of silently keeping the first value.
+        const bool duplicate_key =
+            std::any_of(value.keys.begin(), value.keys.end(),
+                        [&key](const std::string& existing_key) { return existing_key == *key; });
+        if (duplicate_key) {
+            return std::unexpected(
+                cursor.failure(std::format("An object defines the key '{}' twice.", *key)));
         }
         value.keys.push_back(std::move(*key));
         value.object.push_back(std::move(*member));

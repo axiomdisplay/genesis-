@@ -57,3 +57,31 @@ follows semantic versioning (https://semver.org/).
    recursion, and portability checks, with one line scoped exception per
    affected site instead of global exclusions, and every header uses
    standard include guards instead of the pragma extension.
+7. The output size estimate counts the escaped form of the experiment
+   name and the true serialized size of a diagnostics sample, so the
+   configured limit bounds the record for every accepted configuration.
+8. The schema version gates the whole configuration parse: a file that
+   declares an unsupported version is always rejected by its version,
+   whatever other content it carries.
+9. The configuration string grammar and the record reader reject raw
+   control characters, and the reader rejects duplicate object member
+   names, both required by their reference grammars.
+10. The record loader validates the complete documented structure,
+    including the output only members: the unit labels, the solver
+    properties, the diagnostics definitions, and the trajectory masses.
+11. The provenance record adds the executing processor model where the
+    operating system reports one, next to the compile time target.
+12. The benchmark command reports its repetitions, warm up policy, timing
+    method, and statistical summary, and records the process CPU time,
+    the time per step, the bodies per second, and the relative energy
+    drift of every case, as the claim content list of the founding
+    specification requires.
+13. The static analysis covers the test suites as well: the test
+    configuration records the harness exclusions, and the suites name
+    their fixture constants and compare sample lists pairwise.
+14. The command line interface uses the shared exit code constants of
+    the core error module, the run plan and the sample reserve share one
+    counter, and the compiler gate rejects every unsupported compiler
+    family with an explicit message.
+15. Release builds enable link time optimization without a preset as
+    well, matching the documented preset behavior.

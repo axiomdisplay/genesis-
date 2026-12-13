@@ -5,11 +5,11 @@
 
 ## Context
 
-GENESIS.md section 9.2 permits either an array of structures or a
-structure of arrays for the first implementation and requires the choice to
-be justified by benchmarks rather than style. Section 12.2 states that the
-first layout may be chosen for clarity. No benchmark infrastructure exists
-in version 0.1.
+GENESIS.md section 12.2 permits either an array of structures or a
+structure of arrays for the first implementation and requires the choice
+to be justified by benchmarks rather than style. Section 9.2 states that
+the first implementation may use an array of body structures for clarity.
+No benchmark infrastructure exists in version 0.1.
 
 ## Decision
 

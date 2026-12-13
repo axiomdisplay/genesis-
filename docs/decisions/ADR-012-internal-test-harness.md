@@ -31,5 +31,12 @@ code on any failure. CTest runs every suite in every build configuration.
    their call site, which only the preprocessor provides. The deviation
    is documented in the header of the framework itself and its scope is
    limited to the test assertions.
-4. A future move to a maintained framework is a mechanical change behind
+4. The static analysis of IC23 section 12.8 covers the test translation
+   units as well. The macro expansion produces findings the hand written
+   test cases cannot influence, so `tests/.clang-tidy` inherits every
+   project check and disables exactly the five checks whose findings
+   originate in the expanded macro code, each with its reason recorded
+   in that file. The scope follows the assertion deviation above and is
+   reevaluated with it at the v0.5 milestone.
+5. A future move to a maintained framework is a mechanical change behind
    the suites themselves.

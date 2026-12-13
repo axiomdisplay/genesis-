@@ -135,9 +135,13 @@ core::Result<data::ExperimentOutput> run_experiment(const data::ExperimentConfig
     record.software_version = std::string{core::GENESIS_VERSION};
     const core::BuildInfo build = core::current_build_info();
     record.build = data::BuildRecord{
-        std::string{build.compiler},         std::string{build.compiler_version},
-        std::string{build.operating_system}, std::string{build.target_processor},
-        std::string{build.git_commit},       std::string{build.build_type},
+        std::string{build.compiler},
+        std::string{build.compiler_version},
+        std::string{build.operating_system},
+        std::string{build.target_processor},
+        core::cpu_model(),
+        std::string{build.git_commit},
+        std::string{build.build_type},
     };
     record.unit_convention = config.unit_convention;
     record.model_parameters = config.model_parameters;
@@ -166,13 +170,11 @@ core::Result<data::ExperimentOutput> run_experiment(const data::ExperimentConfig
     std::vector<math::Vec3> accelerations(bodies.size());
     // The planned sample counts are known before the loop, so both sample
     // vectors are reserved once instead of growing by reallocation
-    // (IC23 section 6.1): the initial sample, one per interval, and the
-    // final step when it does not land on the interval.
-    const auto planned_samples = [](std::uint64_t steps, std::uint64_t interval) {
-        return 1 + (steps / interval) + ((steps % interval != 0 && steps > 0) ? 1 : 0);
-    };
-    record.trajectory.reserve(planned_samples(config.planned_steps, config.trajectory_interval));
-    record.diagnostics.reserve(planned_samples(config.planned_steps, config.diagnostics_interval));
+    // (IC23 section 6.1). The shared counter of the configuration module
+    // computes the plan and the reserve, so the two cannot drift apart.
+    record.trajectory.reserve(data::sample_count(config.planned_steps, config.trajectory_interval));
+    record.diagnostics.reserve(
+        data::sample_count(config.planned_steps, config.diagnostics_interval));
     // One snapshot fills both the initial state record and the first
     // trajectory sample; the masses are serialized once in the trajectory
     // block, so the sample stores positions and velocities only.

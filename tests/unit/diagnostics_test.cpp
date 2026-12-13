@@ -8,11 +8,18 @@
 
 #include "test_framework.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <expected>
+#include <span>
+#include <string_view>
 #include <vector>
 
+#include "genesis/core/error.hpp"
+#include "genesis/math/vec3.hpp"
 #include "genesis/physics/gravity/diagnostics.hpp"
 #include "genesis/physics/gravity/force.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 using genesis::math::Vec3;
 using genesis::physics::gravity::Body;
@@ -23,6 +30,18 @@ namespace {
 
 constexpr double TIGHT_ATOL = 1e-15;
 constexpr double TIGHT_RTOL = 1e-15;
+// Third body of the three body separation case: with the bodies at the
+// origin and at one on the x axis, this placement completes pair
+// distances of 1, 5, and the square root of 26, so the minimum stays 1.
+constexpr Vec3 THREE_BODY_POSITION{0.0, 3.0, 4.0};
+// Shared position of the coincident bodies case.
+constexpr Vec3 COINCIDENT_POSITION{2.0, 3.0, 4.0};
+// Lone body of the single body case: mass two, position (1, -2, 3), and
+// velocity (0.5, 0, -0.25), which exercise every component of the
+// kinetic energy and momentum sums.
+constexpr double LONE_BODY_MASS = 2.0;
+constexpr Vec3 LONE_BODY_POSITION{1.0, -2.0, 3.0};
+constexpr Vec3 LONE_BODY_VELOCITY{0.5, 0.0, -0.25};
 
 std::vector<Body> circular_pair() {
     // Center of mass at the origin; relative distance one; relative speed
@@ -38,6 +57,7 @@ GravityParameters parameters() {
 }
 
 genesis::core::Result<genesis::physics::gravity::DiagnosticsSnapshot>
+// cppcheck-suppress constParameterReference
 compute(std::vector<Body>& bodies) {
     DirectForceEvaluator evaluator{parameters()};
     std::vector<Vec3> accelerations(bodies.size());
@@ -81,7 +101,9 @@ GENESIS_TEST(diagnostics, circular_pair_acceleration_and_separation) {
     // a_1 = G m_2 / r^2 = 0.5, directed toward the second body.
     GENESIS_CHECK_NEAR(snapshot->max_acceleration_magnitude, 0.5, TIGHT_ATOL, TIGHT_RTOL);
     GENESIS_CHECK(snapshot->min_pairwise_separation.has_value());
-    GENESIS_CHECK_NEAR(*snapshot->min_pairwise_separation, 1.0, TIGHT_ATOL, TIGHT_RTOL);
+    if (snapshot->min_pairwise_separation.has_value()) {
+        GENESIS_CHECK_NEAR(*snapshot->min_pairwise_separation, 1.0, TIGHT_ATOL, TIGHT_RTOL);
+    }
     // Total mass is one.
     GENESIS_CHECK_NEAR(snapshot->total_mass, 1.0, TIGHT_ATOL, TIGHT_RTOL);
 }
@@ -89,7 +111,7 @@ GENESIS_TEST(diagnostics, circular_pair_acceleration_and_separation) {
 GENESIS_TEST(diagnostics, single_body_case) {
     // A lone body has no potential energy and no pairwise separation.
     std::vector<Body> bodies{
-        Body{2.0, Vec3{1.0, -2.0, 3.0}, Vec3{0.5, 0.0, -0.25}},
+        Body{LONE_BODY_MASS, LONE_BODY_POSITION, LONE_BODY_VELOCITY},
     };
     const auto snapshot = compute(bodies);
     GENESIS_CHECK(snapshot.has_value());
@@ -127,26 +149,41 @@ GENESIS_TEST(diagnostics, minimum_separation_over_three_bodies) {
     std::vector<Body> bodies{
         Body{1.0, Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
         Body{1.0, Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
-        Body{1.0, Vec3{0.0, 3.0, 4.0}, Vec3{0.0, 0.0, 0.0}},
+        Body{1.0, THREE_BODY_POSITION, Vec3{0.0, 0.0, 0.0}},
     };
     const auto snapshot = compute(bodies);
     GENESIS_CHECK(snapshot.has_value());
     GENESIS_CHECK(snapshot->min_pairwise_separation.has_value());
-    GENESIS_CHECK_NEAR(*snapshot->min_pairwise_separation, 1.0, TIGHT_ATOL, TIGHT_RTOL);
+    if (snapshot->min_pairwise_separation.has_value()) {
+        GENESIS_CHECK_NEAR(*snapshot->min_pairwise_separation, 1.0, TIGHT_ATOL, TIGHT_RTOL);
+    }
 }
 
 GENESIS_TEST(diagnostics, coincident_bodies_are_rejected) {
     // The exact potential is singular at zero separation; the diagnostics
     // must report the model domain error instead of a non finite energy.
     std::vector<Body> bodies{
-        Body{1.0, Vec3{2.0, 3.0, 4.0}, Vec3{0.0, 0.0, 0.0}},
-        Body{1.0, Vec3{2.0, 3.0, 4.0}, Vec3{0.0, 0.0, 0.0}},
+        Body{1.0, COINCIDENT_POSITION, Vec3{0.0, 0.0, 0.0}},
+        Body{1.0, COINCIDENT_POSITION, Vec3{0.0, 0.0, 0.0}},
     };
     DirectForceEvaluator evaluator{parameters()};
     std::vector<Vec3> accelerations(bodies.size());
     const auto result = evaluator.evaluate(bodies, accelerations);
     GENESIS_CHECK(!result.has_value());
     GENESIS_CHECK(result.error().code == genesis::core::ErrorCode::COINCIDENT_BODIES);
+}
+
+/// Checks that every quantity named by GENESIS section 9.8 has a
+/// definition.
+void check_named_definitions(
+    std::span<const genesis::physics::gravity::DiagnosticDefinition> definitions) {
+    const auto named = [definitions](std::string_view name) {
+        return std::ranges::any_of(
+            definitions, [name](const auto& definition) { return definition.name == name; });
+    };
+    GENESIS_CHECK(named("total_energy"));
+    GENESIS_CHECK(named("min_pairwise_separation"));
+    GENESIS_CHECK(named("max_acceleration_magnitude"));
 }
 
 GENESIS_TEST(diagnostics, definitions_document_units_and_assumptions) {
@@ -159,18 +196,7 @@ GENESIS_TEST(diagnostics, definitions_document_units_and_assumptions) {
         GENESIS_CHECK(!definition.assumptions.empty());
         GENESIS_CHECK(!definition.units.empty());
     }
-    // Every quantity named by GENESIS section 9.8 has a definition.
-    bool has_energy = false;
-    bool has_separation = false;
-    bool has_acceleration = false;
-    for (const auto& definition : definitions) {
-        has_energy = has_energy || definition.name == "total_energy";
-        has_separation = has_separation || definition.name == "min_pairwise_separation";
-        has_acceleration = has_acceleration || definition.name == "max_acceleration_magnitude";
-    }
-    GENESIS_CHECK(has_energy);
-    GENESIS_CHECK(has_separation);
-    GENESIS_CHECK(has_acceleration);
+    check_named_definitions(definitions);
 }
 
 } // namespace

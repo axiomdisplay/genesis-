@@ -37,7 +37,9 @@ Dependencies point toward stable foundations. Every layer may depend on
 the core layer, which holds the shared error and logging contracts. Beyond
 that, the allowed direction is:
 
-1. Interface depends on experiment, data, numerical, and units.
+1. Interface depends on experiment, data, numerical, physics, math, and
+   units: the command line interface builds the benchmark cases through
+   the model types of the physics and math layers.
 2. Experiment depends on data, numerical, physics, and units.
 3. Data depends on numerical, physics, units, and math.
 4. Numerical depends on physics and math.

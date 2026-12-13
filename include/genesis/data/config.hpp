@@ -121,6 +121,13 @@ struct ExperimentConfig {
 /// offending line when the text is at fault.
 [[nodiscard]] core::Result<ExperimentConfig> parse_experiment_config(std::string_view text);
 
+/// Samples recorded by a run for one interval: the initial sample, one
+/// sample per interval, and the final step when it does not land on the
+/// interval. The configuration planner and the run reserve their sample
+/// buffers with the same count, so the plan and the reserve cannot drift
+/// apart.
+[[nodiscard]] std::uint64_t sample_count(std::uint64_t steps, std::uint64_t interval) noexcept;
+
 } // namespace genesis::data
 
 #endif // GENESIS_DATA_CONFIG_HPP

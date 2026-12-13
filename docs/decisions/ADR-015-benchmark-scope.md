@@ -2,7 +2,8 @@
 
 **Status:** Accepted
 **Date:** 2026-12-13
-**Rule interaction:** IC23 sections 13.1, 13.4, and 16 item 10
+**Rule interaction:** IC23 sections 13.1, 13.2, 13.4, 13.5, and 16 item
+10; GENESIS.md sections 21.1, 21.3, and 26
 
 ## Context
 
@@ -17,24 +18,43 @@ record rather than silence.
 
 1. The command `genesis benchmark gravity` implements the small benchmark
    cases of GENESIS.md section 21.2: 2, 3, 10, and 100 bodies, 100 steps
-   each, with deterministic initial states. It reports wall clock seconds,
-   force evaluations, pair interactions, and steps per second, and prints
-   the software identity, the compiler with its version, the build type, and
-   the run configuration as required by section 21.1. The operator records
-   hardware and machine load alongside the numbers, which the command states
-   in its output.
-2. Automated performance regression gating is deferred until the Phase 6
-   benchmark infrastructure exists. This is a scoped deviation from IC23
-   section 16 item 10, justified by measurement noise on shared runners and
-   by the absence of any performance claim in this version, which keeps
-   DIRECTIVE 010 satisfied.
-3. Memory consumption measurement is deferred to the same Phase 6
+   each, with deterministic initial states. Following the claim content
+   list of GENESIS.md section 21.1, each case discards one warm up run and
+   measures five repetitions; the command prints the software identity,
+   the compiler with its version, the build type, the operating system,
+   the target processor, the executing processor model where the system
+   reports one, the backend, the thread count, the precision, the
+   integrator, the warm up and repetition policy, the timing method
+   (wall clock of `std::chrono::steady_clock` and process CPU time of
+   `std::clock`, both around the complete run of a case), and the
+   statistical summary, which reports the median and the minimum of the
+   measured repetitions. Following the metric list of GENESIS.md section
+   21.3, the table records the wall clock time, the CPU time, the time per
+   integration step, the steps per second, the bodies processed per
+   second, the force evaluations, the pair interactions, and the error
+   relative to a reference, reported as the relative drift of the total
+   energy against its initial value. The machine load during the
+   measurement is recorded by the operator alongside the numbers, which
+   the command states in its output.
+2. Memory consumption measurement remains deferred to the Phase 6
    methodology, which schedules memory measurements. This is a scoped
-   deviation from IC23 section 13.2 and GENESIS.md section 21.3, justified
-   the same way: this version publishes no performance claim, and the run
-   plan already bounds the recorded output size before a run starts.
-4. Profile guided optimization is not evaluated in this version because the
-   direct solver has no optimization target yet; it is a Phase 6
+   deviation from IC23 section 13.2 and the memory row of GENESIS.md
+   section 21.3, justified by the absence of any performance claim in
+   this version; the run plan already bounds the recorded output size
+   before a run starts.
+3. Automated performance regression gating is deferred until the Phase 6
+   benchmark infrastructure exists. This is a scoped deviation from IC23
+   section 16 item 10, justified by measurement noise on shared runners
+   and by the absence of any performance claim in this version, which
+   keeps DIRECTIVE 010 satisfied.
+4. The hardware matrix of IC23 section 13.5 is not exercised in this
+   version: the continuous integration runs on one ordinary runner class,
+   and no performance claim is made for any hardware class. This is a
+   scoped deviation, reevaluated when the Phase 6 infrastructure
+   publishes results across hardware classes, as GENESIS.md section 21.7
+   requires.
+5. Profile guided optimization is not evaluated in this version because
+   the direct solver has no optimization target yet; it is a Phase 6
    evaluation criterion together with the layout benchmarks.
 
 ## Consequences

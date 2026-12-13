@@ -7,11 +7,17 @@
 
 #include "test_framework.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <string>
+#include <string_view>
 
+#include "genesis/core/error.hpp"
 #include "genesis/core/version.hpp"
 #include "genesis/data/config.hpp"
+#include "genesis/numerical/integrators.hpp"
+#include "genesis/units/units.hpp"
 
 using genesis::core::ErrorCode;
 using genesis::data::ExperimentConfig;
@@ -20,7 +26,9 @@ using genesis::numerical::IntegratorKind;
 namespace {
 
 /// A minimal valid configuration in normalized units with two bodies.
-std::string valid_config() {
+/// Several callers mutate a copy of the returned text, so the value is
+/// returned as an owning string.
+std::string valid_config() { // NOLINT(modernize-use-string-view)
     return R"toml(
 # Reference configuration.
 schema_version = "0.1"
@@ -89,7 +97,9 @@ GENESIS_TEST(config, valid_reference_is_accepted) {
     GENESIS_CHECK(config->solver_method == IntegratorKind::VELOCITY_VERLET);
 }
 
-GENESIS_TEST(config, defaults_are_applied) {
+// The defaults check is one flat sequence over the documented default
+// keys; splitting it would obscure which defaults are covered.
+GENESIS_TEST(config, defaults_are_applied) { // NOLINT(readability-function-cognitive-complexity)
     std::string text = valid_config();
     // Drop the optional output and execution tables in one cut.
     const std::size_t output_begin = text.find("[output]");
@@ -137,7 +147,7 @@ GENESIS_TEST(config, unsupported_schema_is_rejected) {
     const auto config = parse_replacing("schema_version = \"0.1\"", "schema_version = \"0.2\"");
     GENESIS_CHECK(!config.has_value());
     GENESIS_CHECK(config.error().code == ErrorCode::UNSUPPORTED_SCHEMA);
-    GENESIS_CHECK(config.error().message.find("0.2") != std::string::npos);
+    GENESIS_CHECK(config.error().message.contains("0.2"));
 }
 
 GENESIS_TEST(config, unknown_model_is_rejected) {
@@ -302,7 +312,7 @@ GENESIS_TEST(config, unsupported_syntax_is_rejected) {
 GENESIS_TEST(config, error_messages_name_the_line) {
     const auto config = parse_replacing("time_step = 0.001", "time_step = 0.001\nbogus = 2");
     GENESIS_CHECK(!config.has_value());
-    GENESIS_CHECK(config.error().message.find("Line ") != std::string::npos);
+    GENESIS_CHECK(config.error().message.contains("Line "));
 }
 
 GENESIS_TEST(config, step_count_snaps_to_exact_multiples) {
@@ -353,17 +363,17 @@ GENESIS_TEST(config, missing_body_keys_are_rejected) {
         parse_replacing("velocity = [0.0, 0.5, 0.0]", "# velocity omitted");
     GENESIS_CHECK(!without_velocity.has_value());
     GENESIS_CHECK(without_velocity.error().code == ErrorCode::INVALID_CONFIGURATION);
-    GENESIS_CHECK(without_velocity.error().message.find("velocity") != std::string::npos);
+    GENESIS_CHECK(without_velocity.error().message.contains("velocity"));
     // The same holds for a missing position.
     const auto without_position =
         parse_replacing("position = [0.5, 0.0, 0.0]", "# position omitted");
     GENESIS_CHECK(!without_position.has_value());
     GENESIS_CHECK(without_position.error().code == ErrorCode::INVALID_CONFIGURATION);
-    GENESIS_CHECK(without_position.error().message.find("position") != std::string::npos);
+    GENESIS_CHECK(without_position.error().message.contains("position"));
     // And for a missing mass; the message names the body index.
     const auto without_mass = parse_replacing("mass = 0.5", "# mass omitted");
     GENESIS_CHECK(!without_mass.has_value());
-    GENESIS_CHECK(without_mass.error().message.find("mass") != std::string::npos);
+    GENESIS_CHECK(without_mass.error().message.contains("mass"));
 }
 
 GENESIS_TEST(config, integer_leading_zeros_are_rejected) {
@@ -377,12 +387,12 @@ GENESIS_TEST(config, strings_reject_unescaped_quotes) {
     // An unescaped quote inside a quoted value is not the documented
     // grammar; the one line remains of multi line string syntax is
     // rejected instead of parsed with different semantics.
-    const auto embedded = parse_replacing("experiment_name = \"two_body_reference\"",
-                                          "experiment_name = \"a\"\"b\"\"");
+    const auto embedded = parse_replacing(R"(experiment_name = "two_body_reference")",
+                                          R"(experiment_name = "a""b"")");
     GENESIS_CHECK(!embedded.has_value());
     GENESIS_CHECK(embedded.error().code == ErrorCode::INVALID_CONFIGURATION);
-    const auto triple = parse_replacing("experiment_name = \"two_body_reference\"",
-                                        "experiment_name = \"\"\"audit\"\"\"\"");
+    const auto triple = parse_replacing(R"(experiment_name = "two_body_reference")",
+                                        R"(experiment_name = """audit"""")");
     GENESIS_CHECK(!triple.has_value());
     GENESIS_CHECK(triple.error().code == ErrorCode::INVALID_CONFIGURATION);
 }
@@ -390,10 +400,10 @@ GENESIS_TEST(config, strings_reject_unescaped_quotes) {
 GENESIS_TEST(config, diagnostics_samples_count_toward_the_size_limit) {
     // Ten steps with a trajectory interval of ten record two trajectory
     // samples, and a diagnostics interval of one records eleven diagnostics
-    // samples. With two bodies and a short name the estimate is
-    // 8192 + 2 * (128 + 2 * 160) + 11 * 512 + 2 * 512 = 15744 bytes, so the
-    // limit of 8192 bytes must reject the plan and a limit of 16384 bytes
-    // must accept it.
+    // samples. With two bodies and the reference name the estimate is
+    // 8192 + 6 * 18 + 2 * (128 + 2 * 160) + 11 * 640 + 2 * 512 = 17260
+    // bytes, so the limit of 8192 bytes must reject the plan and a limit
+    // of 20480 bytes must accept it.
     const auto rejected = [&] {
         std::string text = valid_config();
         text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
@@ -408,11 +418,93 @@ GENESIS_TEST(config, diagnostics_samples_count_toward_the_size_limit) {
         std::string text = valid_config();
         text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
                      "duration = 0.01");
-        text += "\n[limits]\nmax_output_file_bytes = 16384\n";
+        text += "\n[limits]\nmax_output_file_bytes = 20480\n";
         return parse(text);
     }();
     GENESIS_CHECK(accepted.has_value());
     GENESIS_CHECK(accepted->planned_steps == 10);
+}
+
+GENESIS_TEST(config, escaped_names_count_toward_the_size_limit) {
+    // The estimate counts the escaped form of the experiment name: every
+    // character of the name may occupy six serialized characters, so a
+    // name of one hundred backslashes consumes six hundred estimated bytes
+    // although its raw length is one hundred. The reference plan estimates
+    // 17260 bytes; with the escaped name the estimate is 17752 bytes, so a
+    // limit between the two must reject the escaped plan and accept the
+    // reference plan.
+    constexpr int BACKSLASH_NAME_LENGTH = 100;
+    const auto backslash_name_line = [] {
+        std::string line = "experiment_name = \"";
+        for (int index = 0; index < BACKSLASH_NAME_LENGTH; ++index) {
+            line += "\\\\";
+        }
+        line += '"';
+        return line;
+    }();
+    const auto plan_with_limit = [&backslash_name_line](std::uint64_t limit) {
+        std::string text = valid_config();
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 0.01");
+        text.replace(text.find(R"(experiment_name = "two_body_reference")"),
+                     std::string_view{R"(experiment_name = "two_body_reference")"}.size(),
+                     backslash_name_line);
+        text += std::format("\n[limits]\nmax_output_file_bytes = {}\n", limit);
+        return parse(text);
+    };
+    // The reference plan with the smaller name stays inside the limit.
+    const auto with_plain_name = [&] {
+        std::string text = valid_config();
+        text.replace(text.find("duration = 1.0"), std::string("duration = 1.0").size(),
+                     "duration = 0.01");
+        text += "\n[limits]\nmax_output_file_bytes = 17408\n";
+        return parse(text);
+    }();
+    GENESIS_CHECK(with_plain_name.has_value());
+    // The same plan with the escaped name exceeds the limit.
+    const auto with_escaped_name = plan_with_limit(17408);
+    GENESIS_CHECK(!with_escaped_name.has_value());
+    GENESIS_CHECK(with_escaped_name.error().code == ErrorCode::RESOURCE_LIMIT_EXCEEDED);
+    // A generous limit accepts the escaped name again.
+    const auto with_generous_limit = plan_with_limit(65536);
+    GENESIS_CHECK(with_generous_limit.has_value());
+}
+
+GENESIS_TEST(config, raw_control_characters_in_strings_are_rejected) {
+    // TOML 1.0 permits only the tab character inside a basic string in
+    // raw form; the four documented escapes cannot express any other
+    // control character, so its raw form is rejected instead of stored.
+    std::string text = valid_config();
+    std::string with_control = "experiment_name = \"a";
+    with_control.push_back('\u0001');
+    with_control += "b\"";
+    text.replace(text.find(R"(experiment_name = "two_body_reference")"),
+                 std::string_view{R"(experiment_name = "two_body_reference")"}.size(),
+                 with_control);
+    const auto config = parse(text);
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+    // The tab character stays valid in raw form.
+    std::string text_with_tab = valid_config();
+    text_with_tab.replace(text_with_tab.find(R"(experiment_name = "two_body_reference")"),
+                          std::string_view{R"(experiment_name = "two_body_reference")"}.size(),
+                          "experiment_name = \"a\tb\"");
+    const auto with_tab = parse(text_with_tab);
+    GENESIS_CHECK(with_tab.has_value());
+    GENESIS_CHECK(with_tab->experiment_name == "a\tb");
+}
+
+GENESIS_TEST(config, schema_version_gates_before_other_content) {
+    // A file from a future schema that also carries keys this parser does
+    // not know is rejected by its version alone, so the schema version
+    // stays the gate for future formats (ADR-008) and not the new syntax.
+    std::string text = valid_config();
+    text.replace(text.find(R"(schema_version = "0.1")"),
+                 std::string_view{R"(schema_version = "0.1")"}.size(),
+                 "future_key = 1.0\nschema_version = \"0.2\"");
+    const auto config = parse(text);
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::UNSUPPORTED_SCHEMA);
 }
 
 GENESIS_TEST(config, overflowing_step_ratio_is_rejected) {

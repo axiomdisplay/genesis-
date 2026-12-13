@@ -13,11 +13,13 @@
 //   3 unsupported schema, 4 numerical failure, 5 storage failure,
 //   6 resource limit exceeded.
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -25,6 +27,7 @@
 #include <fstream>
 #include <ios>
 #include <numbers>
+#include <optional>
 #include <print>
 #include <span>
 #include <string>
@@ -40,6 +43,7 @@
 #include "genesis/data/config.hpp"
 #include "genesis/data/output.hpp"
 #include "genesis/experiment/runner.hpp"
+#include "genesis/math/tolerance.hpp"
 #include "genesis/math/vec3.hpp"
 #include "genesis/numerical/integrators.hpp"
 #include "genesis/physics/gravity/model.hpp"
@@ -55,13 +59,9 @@ namespace numerical = genesis::numerical;
 namespace physics = genesis::physics;
 namespace units = genesis::units;
 
-constexpr int EXIT_SUCCESS_CODE = 0;
-constexpr int EXIT_INTERNAL_ERROR_CODE = 1;
-constexpr int EXIT_INVALID_CONFIGURATION_CODE = 2;
-constexpr int EXIT_UNSUPPORTED_SCHEMA_CODE = 3;
-constexpr int EXIT_NUMERICAL_FAILURE_CODE = 4;
-constexpr int EXIT_STORAGE_FAILURE_CODE = 5;
-constexpr int EXIT_RESOURCE_LIMIT_CODE = 6;
+// The exit codes of the documented command contract come from the shared
+// constants of the core error module, so the command layer and the error
+// mapping cannot drift apart.
 
 void print_usage() {
     std::println("Usage:");
@@ -152,7 +152,7 @@ void report_unexpected_failure(const std::exception* exception) noexcept {
 
 [[nodiscard]] int command_version() {
     std::println("genesis {}", core::GENESIS_VERSION);
-    return EXIT_SUCCESS_CODE;
+    return core::EXIT_SUCCESS_CODE;
 }
 
 /// One loaded configuration together with its file checksum.
@@ -193,7 +193,7 @@ struct LoadedConfig {
     std::println("  units: {}",
                  config.unit_convention.kind == units::SystemKind::SI ? "si" : "normalized");
     std::println("  input checksum: {} ({})", loaded->checksum_hex, data::CHECKSUM_ALGORITHM_ID);
-    return EXIT_SUCCESS_CODE;
+    return core::EXIT_SUCCESS_CODE;
 }
 
 [[nodiscard]] std::string default_output_path(const data::ExperimentConfig& config) {
@@ -229,15 +229,15 @@ struct LoadedConfig {
     std::println("  output: {}", output_path);
     switch (run->completion.kind) {
     case data::CompletionKind::COMPLETED:
-        return EXIT_SUCCESS_CODE;
+        return core::EXIT_SUCCESS_CODE;
     case data::CompletionKind::NUMERICAL_FAILURE:
         std::println(stderr, "error: {}", run->completion.detail);
-        return EXIT_NUMERICAL_FAILURE_CODE;
+        return core::EXIT_NUMERICAL_FAILURE_CODE;
     case data::CompletionKind::RESOURCE_LIMIT_REACHED:
         std::println(stderr, "error: {}", run->completion.detail);
-        return EXIT_RESOURCE_LIMIT_CODE;
+        return core::EXIT_RESOURCE_LIMIT_CODE;
     }
-    return EXIT_INTERNAL_ERROR_CODE;
+    return core::EXIT_INTERNAL_ERROR_CODE;
 }
 
 [[nodiscard]] int command_inspect(const std::string& path) {
@@ -271,15 +271,16 @@ struct LoadedConfig {
         std::println("    maximum acceleration: {} {}", last.snapshot.max_acceleration_magnitude,
                      units::acceleration_label(kind));
     }
-    return EXIT_SUCCESS_CODE;
+    return core::EXIT_SUCCESS_CODE;
 }
 
 // Local exception from bugprone-easily-swapped-parameters: the parameter
 // pair follows the documented command order: the input
 // record path, then the output path. The call sites are fixed and the
 // usage text documents the order.
-[[nodiscard]] int command_export(const std::string& path, // NOLINT
-                                 const std::string& output_path) {
+[[nodiscard]] int
+command_export(const std::string& path, // NOLINT(bugprone-easily-swappable-parameters)
+               const std::string& output_path) {
     const core::Result<data::ExperimentOutput> record = data::load_experiment_output(path);
     if (!record.has_value()) {
         return report_error(record.error());
@@ -318,7 +319,7 @@ struct LoadedConfig {
                                          output_path, rename_error.message())));
     }
     std::println("Trajectory written to '{}'.", output_path);
-    return EXIT_SUCCESS_CODE;
+    return core::EXIT_SUCCESS_CODE;
 }
 
 [[nodiscard]] data::ExperimentConfig benchmark_config(std::vector<physics::gravity::Body> bodies,
@@ -341,7 +342,7 @@ struct LoadedConfig {
     config.limits = data::default_resource_limits();
     config.bodies = std::move(bodies);
     config.planned_steps = BENCHMARK_STEPS;
-    config.planned_samples = (BENCHMARK_STEPS / BENCHMARK_INTERVAL) + 2;
+    config.planned_samples = data::sample_count(BENCHMARK_STEPS, BENCHMARK_INTERVAL);
     return config;
 }
 
@@ -385,12 +386,66 @@ struct LoadedConfig {
     return bodies;
 }
 
+/// One measured repetition of a benchmark case.
+struct BenchmarkRun {
+    double wall_clock_seconds{0.0};
+    double cpu_seconds{0.0};
+    /// Relative change of the total energy over the case, against the
+    /// initial total energy as the reference.
+    double energy_drift{0.0};
+    std::uint64_t force_evaluations{0};
+    std::uint64_t pair_interactions{0};
+    std::uint64_t steps_executed{0};
+};
+
+/// Runs one benchmark case once and measures it. The wall clock and the
+/// process CPU time both wrap the complete run of the case, so the two
+/// measure the same scope.
+[[nodiscard]] core::Result<BenchmarkRun> run_benchmark_case(const data::ExperimentConfig& config) {
+    const auto wall_begin = std::chrono::steady_clock::now();
+    const std::clock_t cpu_begin = std::clock();
+    const core::Result<data::ExperimentOutput> run =
+        experiment::run_experiment(config, "benchmark");
+    const std::clock_t cpu_end = std::clock();
+    const auto wall_end = std::chrono::steady_clock::now();
+    if (!run.has_value()) {
+        return std::unexpected(run.error());
+    }
+    if (run->completion.kind != data::CompletionKind::COMPLETED) {
+        return std::unexpected(
+            core::make_error(core::ErrorCode::INTERNAL_ERROR,
+                             std::format("The benchmark case with {} bodies did not "
+                                         "complete: {}.",
+                                         config.bodies.size(), run->completion.detail)));
+    }
+    BenchmarkRun measured{};
+    measured.wall_clock_seconds = std::chrono::duration<double>(wall_end - wall_begin).count();
+    measured.cpu_seconds = static_cast<double>(cpu_end - cpu_begin) / CLOCKS_PER_SEC;
+    measured.force_evaluations = run->statistics.force_evaluations;
+    measured.pair_interactions = run->statistics.pair_interactions;
+    measured.steps_executed = run->statistics.steps_executed;
+    // Correctness comparison of GENESIS.md section 21.1: the relative
+    // drift of the total energy over the case. The cases are
+    // deterministic, so every repetition reports the same value.
+    if (!run->diagnostics.empty()) {
+        measured.energy_drift =
+            genesis::math::relative_error(run->diagnostics.back().snapshot.total_energy,
+                                          run->diagnostics.front().snapshot.total_energy);
+    }
+    return measured;
+}
+
 [[nodiscard]] int command_benchmark() {
     // Benchmark cases of GENESIS.md section 21.2 that stay small enough for
     // an ordinary machine; the 1,000 and 10,000 body cases of that section
     // remain available through a configuration with raised limits.
     constexpr std::array BENCHMARK_SIZES = {std::size_t{2}, std::size_t{3}, std::size_t{10},
                                             std::size_t{100}};
+    // Repetition policy of GENESIS.md section 21.1: one warm up run per
+    // case is discarded, then the median and the minimum of the measured
+    // repetitions are reported.
+    constexpr std::size_t BENCHMARK_WARM_UP_RUNS = 1;
+    constexpr std::size_t BENCHMARK_REPETITIONS = 5;
     const core::BuildInfo build = core::current_build_info();
     std::println("genesis gravity benchmark, software {} ({})", core::GENESIS_VERSION,
                  build.git_commit);
@@ -399,36 +454,68 @@ struct LoadedConfig {
     std::println("compiler {} {}, build {}, operating system {}, target {}", build.compiler,
                  build.compiler_version, build.build_type, build.operating_system,
                  build.target_processor);
-    std::println("backend cpu, precision float64, integrator velocity_verlet, "
+    std::println("executing processor {}", core::cpu_model());
+    std::println("backend cpu, threads 1, precision float64, integrator velocity_verlet, "
                  "time step 0.001, 100 steps per case.");
-    std::println("Record the hardware, operating system, and load of this machine "
-                 "alongside the numbers.");
-    std::println("{:>8} {:>14} {:>18} {:>16} {:>18}", "bodies", "wall clock s", "force evaluations",
-                 "pair interactions", "steps per second");
+    std::println("warm-up runs discarded per case: {}, repetitions per case: {}.",
+                 BENCHMARK_WARM_UP_RUNS, BENCHMARK_REPETITIONS);
+    std::println("timing: wall clock of std::chrono::steady_clock and process CPU time of "
+                 "std::clock, both around the complete run of a case.");
+    std::println("summary: median and minimum wall clock of the repetitions; the energy "
+                 "drift column compares the final with the initial total energy.");
+    std::println("The load of this machine during the measurement is recorded by the "
+                 "operator alongside the numbers.");
+    std::println("{:>7} {:>12} {:>12} {:>12} {:>12} {:>12} {:>12} {:>11} {:>14} {:>14}", "bodies",
+                 "median wall s", "min wall s", "cpu s", "step s", "steps per s", "bodies per s",
+                 "energy drift", "force evals", "pair inter");
     for (const std::size_t size : BENCHMARK_SIZES) {
         const data::ExperimentConfig config =
             benchmark_config(benchmark_bodies(size), std::format("benchmark_{}", size));
-        const core::Result<data::ExperimentOutput> run =
-            experiment::run_experiment(config, "benchmark");
-        if (!run.has_value()) {
-            return report_error(run.error());
+        // The warm up run is discarded entirely.
+        for (std::size_t index = 0; index < BENCHMARK_WARM_UP_RUNS; ++index) {
+            const core::Result<BenchmarkRun> warm_up = run_benchmark_case(config);
+            if (!warm_up.has_value()) {
+                return report_error(warm_up.error());
+            }
         }
-        if (run->completion.kind != data::CompletionKind::COMPLETED) {
-            return report_error(
-                core::make_error(core::ErrorCode::INTERNAL_ERROR,
-                                 std::format("The benchmark case with {} bodies did not "
-                                             "complete: {}.",
-                                             size, run->completion.detail)));
+        std::vector<double> wall_seconds;
+        std::vector<double> cpu_seconds;
+        wall_seconds.reserve(BENCHMARK_REPETITIONS);
+        cpu_seconds.reserve(BENCHMARK_REPETITIONS);
+        BenchmarkRun reference_run{};
+        for (std::size_t index = 0; index < BENCHMARK_REPETITIONS; ++index) {
+            const core::Result<BenchmarkRun> measured = run_benchmark_case(config);
+            if (!measured.has_value()) {
+                return report_error(measured.error());
+            }
+            wall_seconds.push_back(measured->wall_clock_seconds);
+            cpu_seconds.push_back(measured->cpu_seconds);
+            reference_run = *measured;
         }
-        const double steps_per_second = run->statistics.steps_executed > 0
-                                            ? static_cast<double>(run->statistics.steps_executed) /
-                                                  run->statistics.wall_clock_seconds
-                                            : 0.0;
-        std::println("{:>8} {:>14.6} {:>18} {:>16} {:>18.0}", size,
-                     run->statistics.wall_clock_seconds, run->statistics.force_evaluations,
-                     run->statistics.pair_interactions, steps_per_second);
+        std::sort(wall_seconds.begin(), wall_seconds.end());
+        std::sort(cpu_seconds.begin(), cpu_seconds.end());
+        // Both lists hold exactly the repetition count entries, so the
+        // middle index of the sorted list is in range.
+        // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+        const double median_wall = wall_seconds[wall_seconds.size() / 2];
+        const double minimum_wall = wall_seconds.front();
+        const double median_cpu = cpu_seconds[cpu_seconds.size() / 2];
+        // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+        const double step_seconds = median_wall / static_cast<double>(reference_run.steps_executed);
+        const double steps_per_second =
+            median_wall > 0.0 ? static_cast<double>(reference_run.steps_executed) / median_wall
+                              : 0.0;
+        const double bodies_per_second = steps_per_second * static_cast<double>(size);
+        const std::string energy_drift = std::isfinite(reference_run.energy_drift)
+                                             ? std::format("{:.2e}", reference_run.energy_drift)
+                                             : std::string("n/a");
+        std::println(
+            "{:>7} {:>12.6} {:>12.6} {:>12.6} {:>12.6} {:>12.0f} {:>12.0f} {:>11} {:>14} {:>14}",
+            size, median_wall, minimum_wall, median_cpu, step_seconds, steps_per_second,
+            bodies_per_second, energy_drift, reference_run.force_evaluations,
+            reference_run.pair_interactions);
     }
-    return EXIT_SUCCESS_CODE;
+    return core::EXIT_SUCCESS_CODE;
 }
 
 /// Reads one command argument by position. Every caller checks the
@@ -448,7 +535,7 @@ struct LoadedConfig {
     std::span<const char* const> arguments) {
     if (arguments.empty()) {
         print_usage();
-        return EXIT_INVALID_CONFIGURATION_CODE;
+        return core::EXIT_INVALID_INPUT_CODE;
     }
     // The empty check above bounds the first argument read.
     const std::string_view command = argument_at(arguments, 0);
@@ -471,14 +558,14 @@ struct LoadedConfig {
                 log_level = argument_at(arguments, index + 1);
             } else {
                 print_usage();
-                return EXIT_INVALID_CONFIGURATION_CODE;
+                return core::EXIT_INVALID_INPUT_CODE;
             }
         }
         if (!log_level.empty()) {
             core::log::Level level{};
             if (!core::log::parse_level(log_level, level)) {
                 std::println(stderr, "error: Unknown log level '{}'.", log_level);
-                return EXIT_INVALID_CONFIGURATION_CODE;
+                return core::EXIT_INVALID_INPUT_CODE;
             }
             core::log::set_level(level);
         }
@@ -504,7 +591,7 @@ struct LoadedConfig {
     if (command == "benchmark" && arguments.size() == 1) {
         std::println(stderr, "error: The benchmark command needs its module name, for "
                              "example 'genesis benchmark gravity'.");
-        return EXIT_INVALID_CONFIGURATION_CODE;
+        return core::EXIT_INVALID_INPUT_CODE;
     }
     if (command == "export" && arguments.size() >= 2) {
         std::string output_path;
@@ -519,7 +606,7 @@ struct LoadedConfig {
                 format = argument_at(arguments, index + 1);
             } else {
                 print_usage();
-                return EXIT_INVALID_CONFIGURATION_CODE;
+                return core::EXIT_INVALID_INPUT_CODE;
             }
         }
         if (format != "csv") {
@@ -527,7 +614,7 @@ struct LoadedConfig {
                          "error: Unknown export format '{}'; only 'csv' is "
                          "implemented.",
                          format);
-            return EXIT_INVALID_CONFIGURATION_CODE;
+            return core::EXIT_INVALID_INPUT_CODE;
         }
         if (output_path.empty()) {
             output_path = std::format(
@@ -536,7 +623,7 @@ struct LoadedConfig {
         return command_export(std::string{argument_at(arguments, 1)}, output_path);
     }
     print_usage();
-    return EXIT_INVALID_CONFIGURATION_CODE;
+    return core::EXIT_INVALID_INPUT_CODE;
 }
 
 } // namespace
@@ -544,7 +631,7 @@ struct LoadedConfig {
 int main(int argc, char* argv[]) {
     try {
         if (argc < 1) {
-            return EXIT_INTERNAL_ERROR_CODE;
+            return core::EXIT_INTERNAL_ERROR_CODE;
         }
         const std::span<char* const> all{argv, static_cast<std::size_t>(argc)};
         // subspan builds the argument view without pointer arithmetic; the
@@ -554,9 +641,9 @@ int main(int argc, char* argv[]) {
     } catch (const std::exception& exception) {
         // The reporting helper is noexcept, so no exception escapes main.
         report_unexpected_failure(&exception);
-        return EXIT_INTERNAL_ERROR_CODE;
+        return core::EXIT_INTERNAL_ERROR_CODE;
     } catch (...) {
         report_unexpected_failure(nullptr);
-        return EXIT_INTERNAL_ERROR_CODE;
+        return core::EXIT_INTERNAL_ERROR_CODE;
     }
 }

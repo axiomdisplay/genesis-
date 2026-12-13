@@ -7,8 +7,10 @@
 
 #include <cstdio>
 #include <fstream>
+#include <ios>
 #include <string>
 
+#include "genesis/core/error.hpp"
 #include "genesis/data/checksum.hpp"
 
 namespace {

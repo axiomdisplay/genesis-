@@ -59,6 +59,9 @@ struct Registrar {
         const int before = failure_count();
         std::printf("[ RUN  ] %s.%s\n", test_case.suite, test_case.name);
         test_case.function();
+        // The failure counter is a global the assertion macros raise; the
+        // analyzer models a single call path and cannot see that.
+        // cppcheck-suppress knownConditionTrueFalse
         if (failure_count() > before) {
             ++failed_cases;
             std::printf("[ FAIL ] %s.%s\n", test_case.suite, test_case.name);

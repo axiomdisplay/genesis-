@@ -7,14 +7,24 @@
 
 #include "test_framework.hpp"
 
+#include <cstdint>
 #include <cstdio>
-#include <format>
 #include <fstream>
+#include <ios>
+#include <numbers>
+#include <ranges>
 #include <string>
+#include <string_view>
 
+#include "genesis/core/error.hpp"
 #include "genesis/core/version.hpp"
 #include "genesis/data/checksum.hpp"
+#include "genesis/data/config.hpp"
 #include "genesis/data/output.hpp"
+#include "genesis/math/vec3.hpp"
+#include "genesis/numerical/integrators.hpp"
+#include "genesis/physics/gravity/diagnostics.hpp"
+#include "genesis/units/units.hpp"
 
 using genesis::data::CompletionKind;
 using genesis::data::CompletionStatus;
@@ -24,9 +34,43 @@ using genesis::data::RunStatistics;
 using genesis::data::TrajectorySample;
 using genesis::math::Vec3;
 using genesis::physics::gravity::DiagnosticsSnapshot;
-using genesis::units::SystemKind;
 
 namespace {
+
+// Fixture values. The record is a serialization test object, not a
+// physical system: the numbers are chosen to stress the text
+// representation, which needs a negative double, small exponents, a large
+// integer, and values that demand the full seventeen significant digits.
+// The mathematical constants stand in for arbitrary doubles and carry no
+// geometric meaning here.
+constexpr double SAMPLE_G = 6.674e-11;
+constexpr double SAMPLE_TIME_STEP = 0.001;
+constexpr double SAMPLE_DURATION = 10.0;
+constexpr std::uint64_t SAMPLE_STEPS = 10000;
+constexpr std::uint64_t SAMPLE_TRAJECTORY_INTERVAL = 10;
+constexpr std::uint64_t SAMPLE_DIAGNOSTICS_INTERVAL = 5;
+constexpr double SAMPLE_MASS_A = 2.5;
+constexpr double SAMPLE_MASS_B = 1e-9;
+constexpr double SAMPLE_POSITION_X = -1.5;
+constexpr double SAMPLE_POSITION_Z = 3.25;
+constexpr double SAMPLE_POSITION_TINY = 1e-300;
+constexpr double SAMPLE_VELOCITY_X = 0.25;
+constexpr double SAMPLE_VELOCITY_Y = -0.75;
+constexpr double SAMPLE_TIME_LATER = 0.01;
+constexpr double SAMPLE_POSITION_X_LATER = -1.49;
+constexpr double SAMPLE_POSITION_Y_LATER = 0.01;
+constexpr double SAMPLE_TOTAL_ENERGY = 0.42331104399774801;
+constexpr double SAMPLE_MIN_SEPARATION = 4.5e-8;
+constexpr double SAMPLE_MAX_ACCELERATION = 1.2345678901234567e5;
+constexpr std::uint64_t SAMPLE_FORCE_EVALUATIONS = 10001;
+constexpr std::uint64_t SAMPLE_PAIR_INTERACTIONS = 199980000;
+// Nesting depth above the reader's accepted limit of sixteen, so the
+// document is rejected before it can allocate for it.
+constexpr int DEEP_NESTING_DEPTH = 64;
+// A data row holds ten fields, which is nine separators.
+constexpr std::size_t CSV_SEPARATOR_COUNT = 9;
+// Header row plus two samples with two bodies each.
+constexpr std::size_t CSV_ROW_COUNT = 5;
 
 /// A minimal but complete record with values chosen to stress the text
 /// representation: a negative double, a small exponent, and a large
@@ -38,14 +82,14 @@ ExperimentOutput sample_record() {
     record.model = std::string{genesis::core::GRAVITY_MODEL_ID};
     record.model_version = std::string{genesis::core::GRAVITY_MODEL_VERSION};
     record.software_version = std::string{genesis::core::GENESIS_VERSION};
-    record.build =
-        genesis::data::BuildRecord{"GNU", "14.2.0", "Linux", "x86_64", "0123abcd", "Debug"};
+    record.build = genesis::data::BuildRecord{"GNU",        "14.2.0",   "Linux", "x86_64",
+                                              "Test Model", "0123abcd", "Debug"};
     record.unit_convention = genesis::units::si_convention();
-    record.model_parameters = genesis::physics::gravity::GravityParameters{6.674e-11, 0.0};
+    record.model_parameters = genesis::physics::gravity::GravityParameters{SAMPLE_G, 0.0};
     record.solver_method = genesis::numerical::IntegratorKind::VELOCITY_VERLET;
-    record.time_step = 0.001;
-    record.requested_duration = 10.0;
-    record.planned_steps = 10000;
+    record.time_step = SAMPLE_TIME_STEP;
+    record.requested_duration = SAMPLE_DURATION;
+    record.planned_steps = SAMPLE_STEPS;
     record.output_format = "json";
     record.backend = "cpu";
     record.precision = "float64";
@@ -58,36 +102,47 @@ ExperimentOutput sample_record() {
     record.completion =
         CompletionStatus{CompletionKind::COMPLETED, "All planned steps were executed."};
 
-    record.initial_state.masses = {2.5, 1e-9};
-    record.initial_state.positions = {Vec3{-1.5, 0.0, 3.25}, Vec3{1e-300, 0.5, 0.0}};
-    record.initial_state.velocities = {Vec3{0.0, 0.0, 0.0}, Vec3{0.25, -0.75, 1.0}};
+    record.initial_state.masses = {SAMPLE_MASS_A, SAMPLE_MASS_B};
+    record.initial_state.positions = {Vec3{SAMPLE_POSITION_X, 0.0, SAMPLE_POSITION_Z},
+                                      Vec3{SAMPLE_POSITION_TINY, 0.5, 0.0}};
+    record.initial_state.velocities = {Vec3{0.0, 0.0, 0.0},
+                                       Vec3{SAMPLE_VELOCITY_X, SAMPLE_VELOCITY_Y, 1.0}};
     record.final_state = record.initial_state;
 
-    record.trajectory_interval = 10;
+    record.trajectory_interval = SAMPLE_TRAJECTORY_INTERVAL;
     record.trajectory.push_back(
         TrajectorySample{0, 0.0, record.initial_state.positions, record.initial_state.velocities});
-    record.trajectory.push_back(TrajectorySample{10,
-                                                 0.01,
-                                                 {Vec3{-1.49, 0.01, 3.25}, Vec3{1e-300, 0.5, 0.0}},
-                                                 {Vec3{0.0, 0.0, 0.0}, Vec3{0.25, -0.75, 1.0}}});
+    record.trajectory.push_back(
+        TrajectorySample{SAMPLE_TRAJECTORY_INTERVAL,
+                         SAMPLE_TIME_LATER,
+                         {Vec3{SAMPLE_POSITION_X_LATER, SAMPLE_POSITION_Y_LATER, SAMPLE_POSITION_Z},
+                          Vec3{SAMPLE_POSITION_TINY, 0.5, 0.0}},
+                         {Vec3{0.0, 0.0, 0.0}, Vec3{SAMPLE_VELOCITY_X, SAMPLE_VELOCITY_Y, 1.0}}});
 
-    record.diagnostics_interval = 5;
+    record.diagnostics_interval = SAMPLE_DIAGNOSTICS_INTERVAL;
     DiagnosticsSnapshot snapshot{};
-    snapshot.total_mass = 2.5 + 1e-9;
-    snapshot.total_linear_momentum = Vec3{0.25e-9, -0.75e-9, 1e-9};
+    snapshot.total_mass = SAMPLE_MASS_A + SAMPLE_MASS_B;
+    snapshot.total_linear_momentum =
+        Vec3{SAMPLE_VELOCITY_X * SAMPLE_MASS_B, SAMPLE_VELOCITY_Y * SAMPLE_MASS_B, SAMPLE_MASS_B};
     snapshot.total_angular_momentum = Vec3{0.0, 0.0, 0.0};
-    snapshot.kinetic_energy = 3.141592653589793;
-    snapshot.potential_energy = -2.718281828459045;
-    snapshot.total_energy = 0.42331104399774801;
-    snapshot.min_pairwise_separation = 4.5e-8;
-    snapshot.max_acceleration_magnitude = 1.2345678901234567e5;
+    snapshot.kinetic_energy = std::numbers::pi;
+    snapshot.potential_energy = -std::numbers::e;
+    snapshot.total_energy = SAMPLE_TOTAL_ENERGY;
+    snapshot.min_pairwise_separation = SAMPLE_MIN_SEPARATION;
+    snapshot.max_acceleration_magnitude = SAMPLE_MAX_ACCELERATION;
     record.diagnostics.push_back(DiagnosticsSample{0, 0.0, snapshot});
 
-    record.statistics = RunStatistics{10000, 10.0, 0.5, 10001, 199980000};
+    record.statistics = RunStatistics{SAMPLE_STEPS, SAMPLE_DURATION, 0.5, SAMPLE_FORCE_EVALUATIONS,
+                                      SAMPLE_PAIR_INTERACTIONS};
     return record;
 }
 
-void check_round_trip(const ExperimentOutput& original, const ExperimentOutput& loaded) {
+// The round trip comparison is one flat sequence of independent member
+// checks; splitting it would scatter the documented record structure
+// across fragments without lowering the measured complexity of any
+// meaningful part.
+void check_round_trip( // NOLINT(readability-function-cognitive-complexity)
+    const ExperimentOutput& original, const ExperimentOutput& loaded) {
     GENESIS_CHECK(loaded.schema_version == original.schema_version);
     GENESIS_CHECK(loaded.experiment_name == original.experiment_name);
     GENESIS_CHECK(loaded.model == original.model);
@@ -106,18 +161,23 @@ void check_round_trip(const ExperimentOutput& original, const ExperimentOutput& 
     GENESIS_CHECK(loaded.initial_state.positions == original.initial_state.positions);
     GENESIS_CHECK(loaded.initial_state.velocities == original.initial_state.velocities);
     GENESIS_CHECK(loaded.trajectory.size() == original.trajectory.size());
-    for (std::size_t index = 0; index < original.trajectory.size(); ++index) {
-        GENESIS_CHECK(loaded.trajectory[index].step == original.trajectory[index].step);
-        // Exact equality: the writer round trips doubles exactly.
-        GENESIS_CHECK(loaded.trajectory[index].time == original.trajectory[index].time);
-        GENESIS_CHECK(loaded.trajectory[index].positions == original.trajectory[index].positions);
-        GENESIS_CHECK(loaded.trajectory[index].velocities == original.trajectory[index].velocities);
+    // Exact equality: the writer round trips doubles exactly. The two
+    // sample lists were checked to hold the same count, so every zipped
+    // pair is well formed.
+    for (const auto& [loaded_sample, original_sample] :
+         std::views::zip(loaded.trajectory, original.trajectory)) {
+        GENESIS_CHECK(loaded_sample.step == original_sample.step);
+        GENESIS_CHECK(loaded_sample.time == original_sample.time);
+        GENESIS_CHECK(loaded_sample.positions == original_sample.positions);
+        GENESIS_CHECK(loaded_sample.velocities == original_sample.velocities);
     }
     GENESIS_CHECK(loaded.diagnostics.size() == original.diagnostics.size());
-    GENESIS_CHECK(loaded.diagnostics[0].snapshot.total_energy ==
-                  original.diagnostics[0].snapshot.total_energy);
-    GENESIS_CHECK(loaded.diagnostics[0].snapshot.min_pairwise_separation ==
-                  original.diagnostics[0].snapshot.min_pairwise_separation);
+    if (!loaded.diagnostics.empty()) {
+        GENESIS_CHECK(loaded.diagnostics.front().snapshot.total_energy ==
+                      original.diagnostics.front().snapshot.total_energy);
+        GENESIS_CHECK(loaded.diagnostics.front().snapshot.min_pairwise_separation ==
+                      original.diagnostics.front().snapshot.min_pairwise_separation);
+    }
     GENESIS_CHECK(loaded.statistics.steps_executed == original.statistics.steps_executed);
     GENESIS_CHECK(loaded.statistics.pair_interactions == original.statistics.pair_interactions);
 }
@@ -125,8 +185,8 @@ void check_round_trip(const ExperimentOutput& original, const ExperimentOutput& 
 GENESIS_TEST(json, serialize_produces_schema_version) {
     const ExperimentOutput record = sample_record();
     const std::string text = genesis::data::serialize_experiment_output(record);
-    GENESIS_CHECK(text.find("\"schema_version\":\"0.1\"") != std::string::npos);
-    GENESIS_CHECK(text.find("\"input_checksum\":\"0123456789abcdef\"") != std::string::npos);
+    GENESIS_CHECK(text.contains("\"schema_version\":\"0.1\""));
+    GENESIS_CHECK(text.contains("\"input_checksum\":\"0123456789abcdef\""));
 }
 
 GENESIS_TEST(json, save_load_round_trip_is_exact) {
@@ -145,7 +205,7 @@ GENESIS_TEST(json, save_load_round_trip_is_exact) {
 GENESIS_TEST(json, escaped_strings_round_trip) {
     const ExperimentOutput record = sample_record();
     const std::string text = genesis::data::serialize_experiment_output(record);
-    GENESIS_CHECK(text.find("round \\\"trip\\\" test") != std::string::npos);
+    GENESIS_CHECK(text.contains(R"(round \"trip\" test)"));
 }
 
 GENESIS_TEST(json, malformed_documents_are_rejected) {
@@ -181,8 +241,8 @@ GENESIS_TEST(json, malformed_documents_are_rejected) {
 GENESIS_TEST(json, unsupported_schema_version_is_rejected) {
     const ExperimentOutput record = sample_record();
     std::string text = genesis::data::serialize_experiment_output(record);
-    const std::string from = "\"schema_version\":\"0.1\"";
-    const std::string to = "\"schema_version\":\"0.2\"";
+    const std::string from = R"("schema_version":"0.1")";
+    const std::string to = R"("schema_version":"0.2")";
     const std::size_t position = text.find(from);
     GENESIS_CHECK(position != std::string::npos);
     text.replace(position, from.size(), to);
@@ -213,12 +273,12 @@ GENESIS_TEST(json, deep_nesting_is_rejected) {
     // A document nested beyond the accepted depth limit is rejected before
     // it can consume unbounded memory.
     std::string text;
-    for (int depth = 0; depth < 64; ++depth) {
-        text += "[";
+    for (int depth = 0; depth < DEEP_NESTING_DEPTH; ++depth) {
+        text += '[';
     }
-    text += "1";
-    for (int depth = 0; depth < 64; ++depth) {
-        text += "]";
+    text += '1';
+    for (int depth = 0; depth < DEEP_NESTING_DEPTH; ++depth) {
+        text += ']';
     }
     const std::string path = "deep.genesis.json";
     {
@@ -235,8 +295,9 @@ GENESIS_TEST(json, trajectory_body_count_mismatch_is_rejected) {
     // the initial state must be rejected: the CSV export indexes masses by
     // the sample body index, so a mismatch would read out of bounds.
     ExperimentOutput record = sample_record();
-    record.trajectory.back().positions.push_back(genesis::math::Vec3{2.0, 2.0, 2.0});
-    record.trajectory.back().velocities.push_back(genesis::math::Vec3{0.5, 0.5, 0.5});
+    TrajectorySample& last = record.trajectory.back();
+    last.positions.push_back(genesis::math::Vec3{2.0, 2.0, 2.0});
+    last.velocities.push_back(genesis::math::Vec3{0.5, 0.5, 0.5});
     const std::string text = genesis::data::serialize_experiment_output(record);
     const std::string path = "mismatched.genesis.json";
     {
@@ -251,8 +312,12 @@ GENESIS_TEST(json, trajectory_body_count_mismatch_is_rejected) {
 
 GENESIS_TEST(json, final_state_body_count_mismatch_is_rejected) {
     ExperimentOutput record = sample_record();
-    record.final_state->positions.push_back(genesis::math::Vec3{2.0, 2.0, 2.0});
-    record.final_state->velocities.push_back(genesis::math::Vec3{0.5, 0.5, 0.5});
+    GENESIS_CHECK(record.final_state.has_value());
+    if (record.final_state.has_value()) {
+        genesis::data::BodyRecords& final_state = *record.final_state;
+        final_state.positions.push_back(genesis::math::Vec3{2.0, 2.0, 2.0});
+        final_state.velocities.push_back(genesis::math::Vec3{0.5, 0.5, 0.5});
+    }
     const std::string text = genesis::data::serialize_experiment_output(record);
     const std::string path = "mismatched_final.genesis.json";
     {
@@ -284,9 +349,8 @@ GENESIS_TEST(json, non_integral_counts_are_rejected) {
 GENESIS_TEST(json, csv_export_columns_and_rows) {
     const ExperimentOutput record = sample_record();
     const std::string csv = genesis::data::export_trajectory_csv(record);
-    GENESIS_CHECK(csv.find("step,time,body_index,mass,position_x") != std::string::npos);
+    GENESIS_CHECK(csv.contains("step,time,body_index,mass,position_x"));
     // Two samples with two bodies each produce four data rows plus header.
-    // Every data row holds ten fields, which is nine separators.
     std::size_t rows = 0;
     std::size_t separator_count = 0;
     for (const char character : csv) {
@@ -296,13 +360,13 @@ GENESIS_TEST(json, csv_export_columns_and_rows) {
                 separator_count = 0;
                 continue;
             }
-            GENESIS_CHECK(separator_count == 9);
+            GENESIS_CHECK(separator_count == CSV_SEPARATOR_COUNT);
             separator_count = 0;
         } else if (character == ',') {
             ++separator_count;
         }
     }
-    GENESIS_CHECK(rows == 5);
+    GENESIS_CHECK(rows == CSV_ROW_COUNT);
 }
 
 GENESIS_TEST(json, csv_export_writes_all_ten_columns) {
@@ -319,7 +383,60 @@ GENESIS_TEST(json, csv_export_writes_all_ten_columns) {
     const std::size_t last_comma = first_row.rfind(',');
     GENESIS_CHECK(last_comma != std::string::npos);
     GENESIS_CHECK(first_row.size() - last_comma - 1 > 0);
-    GENESIS_CHECK(first_row.find("velocity_z") == std::string::npos);
+    GENESIS_CHECK(!first_row.contains("velocity_z"));
+}
+
+GENESIS_TEST(json, strict_grammar_violations_are_rejected) {
+    // RFC 8259 requires control characters inside strings to be escaped
+    // and object member names to be unique; both malformed shapes are
+    // rejected instead of being read with silent semantics.
+    const std::string control_path = "control.genesis.json";
+    {
+        std::ofstream file{control_path, std::ios::binary | std::ios::trunc};
+        std::string text = R"({"schema_version": "0.")";
+        text.push_back('\u0001');
+        text += R"("})";
+        file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+    const auto control = genesis::data::load_experiment_output(control_path);
+    GENESIS_CHECK(!control.has_value());
+    std::remove(control_path.c_str());
+
+    const std::string duplicate_path = "duplicate.genesis.json";
+    {
+        std::ofstream file{duplicate_path, std::ios::binary | std::ios::trunc};
+        const std::string text = R"({"schema_version": "0.1", "schema_version": "0.1"})";
+        file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+    const auto duplicate = genesis::data::load_experiment_output(duplicate_path);
+    GENESIS_CHECK(!duplicate.has_value());
+    std::remove(duplicate_path.c_str());
+}
+
+GENESIS_TEST(json, incomplete_records_are_rejected) {
+    // Every member of the documented format must be present: renaming one
+    // of the output only members away must fail the load, because the
+    // loader validates the structure of the whole record.
+    const ExperimentOutput record = sample_record();
+    const std::string complete = genesis::data::serialize_experiment_output(record);
+    const auto renamed_load = [&complete](std::string_view from, std::string_view to) {
+        std::string text = complete;
+        const std::size_t position = text.find(from);
+        GENESIS_CHECK(position != std::string::npos);
+        text.replace(position, from.size(), to);
+        const std::string path = "incomplete.genesis.json";
+        {
+            std::ofstream file{path, std::ios::binary | std::ios::trunc};
+            file.write(text.data(), static_cast<std::streamsize>(text.size()));
+        }
+        const auto loaded = genesis::data::load_experiment_output(path);
+        std::remove(path.c_str());
+        return loaded.has_value();
+    };
+    GENESIS_CHECK(!renamed_load(R"("labels")", R"("lables")"));
+    GENESIS_CHECK(!renamed_load(R"("diagnostics_definitions")", R"("diagnostics_definitons")"));
+    GENESIS_CHECK(!renamed_load(R"("properties")", R"("propreties")"));
+    GENESIS_CHECK(!renamed_load(R"("masses")", R"("mases")"));
 }
 
 } // namespace

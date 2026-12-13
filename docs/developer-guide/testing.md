@@ -76,6 +76,15 @@ Phase 5 of the roadmap. The plotting example covers the plotting path of
 that row. The analytic cases of the suites also serve as the regression
 references of the project until dedicated regression fixtures exist.
 
+The unit conversion row of the GENESIS.md section 19.2 table has no
+dedicated case in this version: the simulations compute directly in the
+declared unit system, and the configuration validator rejects every
+inconsistent convention, which the units suite covers; a conversion helper
+acquires a test when a consumer converts between systems in a later
+phase. The normalization helper and the matrix interoperability of
+GENESIS.md section 7.1 stay unimplemented for the same reason: the gravity
+model needs neither, as section 7.5 records for the solver scope.
+
 ## Command line tests
 
 The command line interface (CLI) suite invokes the built command through
@@ -89,9 +98,9 @@ mechanisms, all enforced in the continuous integration workflow:
 
 | Requirement | Implementation |
 |---|---|
-| clang-tidy | The pinned clang-tidy 18 run of the workflow, with every check family enabled except the six documented convention exclusions of `.clang-tidy`. |
+| clang-tidy | The pinned clang-tidy 18 run of the workflow over include, src, apps, and tests, with every check family enabled except the six documented convention exclusions of `.clang-tidy` and the five harness exclusions of `tests/.clang-tidy` (ADR-012). |
 | Clang Static Analyzer | The `clang-analyzer-*` family inside the same clang-tidy configuration. |
-| Cppcheck | The pinned Cppcheck run of the workflow over include, src, and apps. |
+| Cppcheck | The pinned Cppcheck run of the workflow over include, src, apps, and tests. |
 | Compiler diagnostics | The warning set of IC23 section 12.7 with warnings as errors, applied to every target by cmake/CompilerOptions.cmake. |
 | Dependency scanning | The dependency scan job, which fails when a build script acquires a dependency or a source includes a third party header; the core has none (ADR-010). |
 | Automated formatting | The clang-format 18 check of the workflow over every header and source. |
@@ -109,17 +118,22 @@ interpreting a result, and inspect the resolved check list with
 ```sh
 shopt -s globstar
 clang-tidy -p build/release --warnings-as-errors='*' src/**/*.cpp \
-    apps/genesis-cli/main.cpp
+    apps/genesis-cli/main.cpp tests/**/*.cpp
 cppcheck --enable=warning,style,performance,portability --inline-suppr \
-    --error-exitcode=1 --std=c++23 -I include \
+    --error-exitcode=1 --std=c++23 -I include -I tests/support \
     --suppress=missingIncludeSystem \
-    --suppress=passedByValue:include/genesis/math/vec3.hpp include src apps
+    --suppress=passedByValue:include/genesis/math/vec3.hpp \
+    --suppress=passedByValue:include/genesis/math/tolerance.hpp \
+    include src apps tests
 ```
 
 The Cppcheck suppression of missingIncludeSystem covers system headers that
-the compiler and clang-tidy already model, and the passedByValue
-suppression covers the three component vector, whose 24 byte trivially
-copyable value is a documented, deliberate choice.
+the compiler and clang-tidy already model, and the two passedByValue
+suppressions cover the three component vector in the headers that pass it
+by value, whose 24 byte trivially copyable value is a documented,
+deliberate choice. The tests/support include path teaches Cppcheck the
+macro harness of ADR-012, so the test suites are analyzed with the same
+strictness as the library.
 
 ## Validation builds
 

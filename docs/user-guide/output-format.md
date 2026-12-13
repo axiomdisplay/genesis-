@@ -54,14 +54,17 @@ failed step:
 
 The `experiment` member carries the provenance required by GENESIS.md
 section 14.2 for this version: software version, compiler, compiler
-version, operating system, target processor, git commit, build type,
-backend, thread count, precision, solver configuration, model parameters,
-unit convention with labels, input checksum with the algorithm identifier,
-start and end timestamps, completion status, and the effective resource
-limits. The target processor field records the architecture the compiler
-targeted, not the model of the machine that executed the run. The build
-uses no floating point relaxing flags; the warning set and optimization
-settings are fixed by the build guide, so no flag depends on the operator.
+version, operating system, target processor, executing processor, git
+commit, build type, backend, thread count, precision, solver
+configuration, model parameters, unit convention with labels, input
+checksum with the algorithm identifier, start and end timestamps,
+completion status, and the effective resource limits. The target
+processor field records the architecture the compiler targeted; the
+executing processor field records the model of the processor that ran the
+experiment as the operating system reports it, or the empty string where
+the system exposes no model. The build uses no floating point relaxing
+flags; the warning set and optimization settings are fixed by the build
+guide, so no flag depends on the operator.
 
 Numbers are written in the shortest representation that round trips
 exactly. A save and load cycle therefore reproduces every stored value bit
@@ -71,7 +74,7 @@ for bit, which the round trip test asserts.
 
 | Member | Content |
 |---|---|
-| `experiment.build` | Compiler, compiler version, operating system, target processor, git commit, build type. |
+| `experiment.build` | Compiler, compiler version, operating system, target processor, executing processor, git commit, build type. |
 | `experiment.units` | System, reference scales, and display labels. |
 | `experiment.model_parameters` | Gravitational constant and softening length. |
 | `experiment.solver.properties` | Order, fixed step, symplectic, time reversible, explicit, local error estimate, problem class, limitations. |
@@ -82,6 +85,13 @@ for bit, which the round trip test asserts.
 
 Boolean valued members are encoded as the strings `true` and `false`, so
 the format contains only objects, arrays, strings, and numbers.
+
+The loader validates the structure of the whole record before it builds
+the in memory values: every member of the table above must be present,
+including the output only members such as the unit labels, the solver
+properties, the diagnostics definitions, and the trajectory masses, and
+the reader additionally rejects raw control characters in strings and
+duplicate object member names, as RFC 8259 requires.
 
 ## Reading and writing behavior
 

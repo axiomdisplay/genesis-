@@ -6,6 +6,7 @@
 #ifndef GENESIS_CORE_VERSION_HPP
 #define GENESIS_CORE_VERSION_HPP
 
+#include <string>
 #include <string_view>
 
 namespace genesis::core {
@@ -41,6 +42,13 @@ struct BuildInfo {
 /// point to static storage with program lifetime. This function performs no
 /// allocation and never fails.
 [[nodiscard]] BuildInfo current_build_info() noexcept;
+
+/// Model of the processor that executes the program, as the operating
+/// system reports it, for the provenance field of GENESIS section 14.2.
+/// Returns the empty string where the system exposes no processor model;
+/// the empty value keeps the gap explicit in the record. The function
+/// reads no other machine identifying data.
+[[nodiscard]] std::string cpu_model();
 
 } // namespace genesis::core
 

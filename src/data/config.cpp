@@ -92,10 +92,12 @@ constexpr double TRAJECTORY_BYTES_PER_SAMPLE_BODY = 160.0;
 /// step index needs at most 20 characters and the time value at most 24,
 /// and the surrounding keys and brackets need fewer than 84 in total.
 constexpr double TRAJECTORY_BYTES_PER_SAMPLE = 128.0;
-/// Upper bound on the serialized size of one diagnostics sample, in bytes.
-/// The sample holds fourteen numbers of at most 24 characters plus keys,
-/// separators, and brackets, which together stay below 512 bytes.
-constexpr double DIAGNOSTIC_BYTES_PER_SAMPLE = 512.0;
+/// Upper bound on the serialized size of one diagnostics sample, in
+/// bytes. The sample holds one integer step index of at most 20 characters
+/// and thirteen doubles of at most 24 characters each, which is 332
+/// characters of number text; the key tokens, separators, and brackets
+/// together need fewer than 200 more, so the total stays below 640 bytes.
+constexpr double DIAGNOSTIC_BYTES_PER_SAMPLE = 640.0;
 /// Upper bound on the serialized size of one body across the two complete
 /// state records, in bytes: mass, position, and velocity in the initial
 /// and the final state. Each of the six numbers needs at most 24
@@ -107,15 +109,16 @@ constexpr double STATE_BYTES_PER_BODY = 512.0;
 /// experimenter supplied name is counted separately because its length is
 /// user controlled.
 constexpr double OUTPUT_OVERHEAD_BYTES = 8192.0;
+/// Upper bound on the serialized size of the experiment name, per raw
+/// character. The JSON writer escapes every character that needs escaping
+/// into at most six characters, so the escaped name occupies at most six
+/// times its raw length; the record writes the name once.
+constexpr double NAME_BYTES_PER_CHARACTER = 6.0;
 
-/// Samples recorded by a run for one interval: the initial sample, one
-/// sample per interval, and the final step when it does not land on the
-/// interval.
-[[nodiscard]] std::uint64_t sample_count(std::uint64_t steps, std::uint64_t interval) {
-    const std::uint64_t periodic = steps / interval;
-    const std::uint64_t extra = (steps % interval != 0 && steps > 0) ? 1 : 0;
-    return 1 + periodic + extra;
-}
+/// First code point above the control characters of US ASCII; the tab
+/// character below it is the only control character a basic string may
+/// hold in raw form (TOML 1.0).
+constexpr unsigned CONTROL_LIMIT = 0x20;
 
 enum class Section : std::uint8_t {
     ROOT,
@@ -221,6 +224,17 @@ enum class Section : std::uint8_t {
                 "supported."));
         }
         if (character != '\\') {
+            // TOML 1.0 permits the tab character inside a basic string and
+            // requires every other control character to be escaped; the
+            // four documented escapes cannot express any other one, so its
+            // raw form is rejected.
+            if (static_cast<unsigned char>(character) < CONTROL_LIMIT && character != '\t') {
+                return std::unexpected(core::make_error(
+                    core::ErrorCode::INVALID_CONFIGURATION,
+                    "A string contains a control character; only the tab character may "
+                    "appear raw, and the other control characters have no documented "
+                    "escape."));
+            }
             value.push_back(character);
             ++index;
             continue;
@@ -385,6 +399,16 @@ template <std::size_t Count>
 
 } // namespace
 
+/// Samples recorded by a run for one interval: the initial sample, one
+/// sample per interval, and the final step when it does not land on the
+/// interval. The contract is documented with the declaration in the
+/// configuration header.
+[[nodiscard]] std::uint64_t sample_count(std::uint64_t steps, std::uint64_t interval) noexcept {
+    const std::uint64_t periodic = steps / interval;
+    const std::uint64_t extra = (steps % interval != 0 && steps > 0) ? 1 : 0;
+    return 1 + periodic + extra;
+}
+
 // The schema table dispatch maps every documented key to its rule in one
 // place; the measured complexity reflects the documented schema, and
 // splitting it would obscure the mapping.
@@ -424,6 +448,57 @@ parse_experiment_config(std::string_view text) // NOLINT(readability-function-co
         error.message = std::format("Line {}: {}", line_number, error.message);
         return std::unexpected(std::move(error));
     };
+
+    // The schema version gates the whole parse, as recorded in ADR-008: a
+    // file that declares an unsupported schema version is rejected by that
+    // value alone, before any other content is examined, so a future
+    // schema is never rejected for its new syntax first. Only a well
+    // formed root level schema_version line is considered here; every
+    // other line remains the business of the full parse below.
+    {
+        bool in_root_section = true;
+        for (const std::string_view raw_line : lines) {
+            std::string_view version_line = trim(raw_line);
+            if (version_line.empty() || version_line.starts_with('#')) {
+                continue;
+            }
+            if (!strip_comment(version_line)) {
+                break;
+            }
+            version_line = trim(version_line);
+            if (version_line.empty()) {
+                continue;
+            }
+            if (version_line.starts_with('[')) {
+                in_root_section = false;
+                continue;
+            }
+            if (!in_root_section) {
+                continue;
+            }
+            const std::size_t assignment = version_line.find('=');
+            if (assignment == std::string_view::npos) {
+                continue;
+            }
+            const std::string_view key = trim(version_line.substr(0, assignment));
+            if (key != "schema_version") {
+                continue;
+            }
+            const std::string_view value = trim(version_line.substr(assignment + 1));
+            const core::Result<std::string> declared_version = parse_string(value);
+            if (!declared_version.has_value()) {
+                break;
+            }
+            if (*declared_version != core::CONFIG_SCHEMA_VERSION) {
+                return std::unexpected(core::make_error(
+                    core::ErrorCode::UNSUPPORTED_SCHEMA,
+                    std::format("The configuration declares schema version '{}' but this "
+                                "software supports only '{}'.",
+                                *declared_version, core::CONFIG_SCHEMA_VERSION)));
+            }
+            break;
+        }
+    }
 
     for (std::size_t line_index = 0; line_index < lines.size(); ++line_index) {
         const std::size_t line_number = line_index + 1;
@@ -1111,9 +1186,10 @@ parse_experiment_config(std::string_view text) // NOLINT(readability-function-co
     // the run: every recorded byte stream and every stored sample fits
     // within the per sample bounds derived above, the two state records
     // fit within the per body state bound, and the fixed content and the
-    // user controlled name fit within the overhead.
+    // escaped user controlled name fit within the overhead.
     const double estimated_output_bytes =
-        OUTPUT_OVERHEAD_BYTES + static_cast<double>(builder.experiment_name->size()) +
+        OUTPUT_OVERHEAD_BYTES +
+        (static_cast<double>(builder.experiment_name->size()) * NAME_BYTES_PER_CHARACTER) +
         (static_cast<double>(planned_samples) *
          (TRAJECTORY_BYTES_PER_SAMPLE +
           (static_cast<double>(builder.bodies.size()) * TRAJECTORY_BYTES_PER_SAMPLE_BODY))) +

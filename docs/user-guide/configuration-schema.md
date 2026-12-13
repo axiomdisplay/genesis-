@@ -18,7 +18,10 @@ The format is a strict subset of TOML 1.0. The accepted syntax is:
 2. Single line table headers such as `[solver]`.
 3. Array of tables headers `[[bodies]]`.
 4. `key = value` assignments with bare keys.
-5. Quoted strings with the escapes `\\`, `\"`, `\n`, and `\t`.
+5. Quoted strings with the escapes `\\`, `\"`, `\n`, and `\t`. Inside a
+   string only the tab character may appear in raw form, as TOML 1.0
+   requires; every other control character is rejected, because the four
+   documented escapes cannot express it.
 6. Integers in decimal notation without a leading plus, leading zeros,
    or digit separators.
 7. Floating point numbers as accepted by the standard number conversion
@@ -30,7 +33,9 @@ Every other TOML construct is rejected: multi line strings, literal
 strings, dotted keys, inline tables, booleans, dates, nested arrays, and
 digit separators. Unknown keys, duplicate keys, and duplicate tables are
 rejected with the offending line number. Invalid values are never silently
-replaced with defaults.
+replaced with defaults. The schema version is validated before any other
+content, so a file that declares an unsupported version is always rejected
+by its version, whatever else it contains.
 
 ## Keys
 
@@ -94,7 +99,7 @@ wall clock limit also stops a running experiment.
 |---|---|---|---|
 | `max_bodies` | integer | `10000` | At least one. |
 | `max_steps` | integer | `10000000` | At least one. |
-| `max_output_samples` | integer | `1000000` | At least one. |
+| `max_output_samples` | integer | `1000000` | At least one; bounds the trajectory samples; the diagnostics samples are bounded through the output size estimate. |
 | `max_wall_clock_seconds` | number | `600.0` | Finite and positive. |
 | `max_output_file_bytes` | integer | `1073741824` | At least one. |
 
@@ -122,12 +127,13 @@ The parser computes the run plan and checks it against the limits:
    the nearest integer in both directions.
 2. Sample count: one initial sample, one sample per interval, and the
    final step when it is not on the interval.
-3. Output size estimate: a fixed overhead of 8192 bytes, the length of the
-   experiment name, 128 bytes plus 160 bytes per recorded body for every
-   trajectory sample, 512 bytes for every diagnostics sample, and 512 bytes
-   per body for the two state records, compared with
-   `max_output_file_bytes`. The estimate bounds both the file and the in
-   memory samples of a run.
+3. Output size estimate: a fixed overhead of 8192 bytes, six bytes per
+   character of the experiment name (the worst case of the JSON escaping,
+   which writes up to six characters for one), 128 bytes plus 160 bytes per
+   recorded body for every trajectory sample, 640 bytes for every
+   diagnostics sample, and 512 bytes per body for the two state records,
+   compared with `max_output_file_bytes`. The estimate bounds both the file
+   and the in memory samples of a run.
 
 Violations of the limits exit with the resource limit code before any
 step is taken.

@@ -14,7 +14,7 @@ jobs:
       - name: Install the pinned toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-14 clang-format
+          sudo apt-get install -y --no-install-recommends g++-14
       - name: Configure
         run: cmake --preset release
         env:
@@ -63,25 +63,31 @@ jobs:
         run: cmake --preset release
         env:
           CXX: g++-14
-      # clang-tidy runs over the translation units; the project headers are
-      # covered through HeaderFilterRegex, which selects the public include
-      # tree and the internal headers under src. The passedByValue
-      # suppression covers the three component vector: passing a 24 byte
-      # trivially copyable value by value is a documented, deliberate
-      # choice. The missingIncludeSystem suppression covers system headers
-      # that the compiler and clang-tidy already model.
+      # clang-tidy runs over every translation unit of the project,
+      # including the test suites: tests/.clang-tidy records the scoped
+      # deviations that follow from the macro harness of ADR-012. The
+      # project headers are covered through HeaderFilterRegex, which
+      # selects the public include tree and the internal headers under
+      # src. The passedByValue suppression below covers the three
+      # component vector: passing a 24 byte trivially copyable value by
+      # value is a documented, deliberate choice. The
+      # missingIncludeSystem suppression covers system headers that the
+      # compiler and clang-tidy already model. The two passedByValue
+      # suppressions cover the three component vector in both headers
+      # that pass it by value.
       - name: Run clang-tidy
         run: |
           shopt -s globstar
           clang-tidy-18 -p build/release --warnings-as-errors='*' \
-            src/**/*.cpp apps/genesis-cli/main.cpp
+            src/**/*.cpp apps/genesis-cli/main.cpp tests/**/*.cpp
       - name: Run Cppcheck
         run: |
           cppcheck --enable=warning,style,performance,portability \
             --inline-suppr --error-exitcode=1 --std=c++23 \
             -I include --suppress=missingIncludeSystem \
             --suppress=passedByValue:include/genesis/math/vec3.hpp \
-            include src apps
+            --suppress=passedByValue:include/genesis/math/tolerance.hpp \
+            include src apps tests
 
   dependency-scan:
     name: Dependency scan

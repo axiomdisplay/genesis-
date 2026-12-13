@@ -9,6 +9,7 @@
 #include "genesis/math/tolerance.hpp"
 #include "genesis/math/vec3.hpp"
 
+#include <cmath>
 #include <limits>
 
 using genesis::math::Vec3;
@@ -86,7 +87,10 @@ GENESIS_TEST(math, norms) {
 }
 
 GENESIS_TEST(math, finite_checks) {
-    GENESIS_CHECK(genesis::math::is_finite(Vec3{0.0, -1.0, 1e300}));
+    // The largest exponent of the finiteness case: one step below the
+    // overflow range of the double format.
+    constexpr double LARGE_FINITE = 1e300;
+    GENESIS_CHECK(genesis::math::is_finite(Vec3{0.0, -1.0, LARGE_FINITE}));
     GENESIS_CHECK(
         !genesis::math::is_finite(Vec3{std::numeric_limits<double>::infinity(), 0.0, 0.0}));
     GENESIS_CHECK(

@@ -22,6 +22,17 @@
 #   - readability-trailing-comma: same convention as positional aggregate
 #     initialization.
 #
+# Naming interpretation, recorded as a scoped deviation from IC23 section
+# 15.1 ("Constants | UPPER_SNAKE_CASE") under the deviation policy of
+# IC23 section 17: the standard's constant rule is read to cover named
+# constants, that is, constexpr variables and constants at namespace,
+# class, and static scope. A const qualified local variable is not a named
+# constant but a once assigned local of a function, so it keeps the
+# lower_case spelling of the local variable rule; LocalConstantCase
+# encodes that reading. The scope of the deviation is the naming option
+# below, its justification is the distinction above, and it is reevaluated
+# together with the identifier naming rules of the standard.
+#
 # The magic number checks are enabled and configured to ignore the trivial
 # mathematical identity values (zero, one, two, three, one half); every
 # other numeric literal must be introduced through a named constant with a
@@ -29,6 +40,8 @@
 #
 # HeaderFilterRegex covers the public include tree and the internal
 # headers under src, so no project header is excluded from analysis.
+# The test suites carry their own configuration in tests/.clang-tidy,
+# which inherits this one and records the harness deviations of ADR-012.
 #
 # The compiler diagnostics and the sanitizers cover the remaining
 # categories of IC23 section 12.8; dependency scanning is vacuous while

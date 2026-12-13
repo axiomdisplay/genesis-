@@ -13,6 +13,7 @@
 
 #include "genesis/data/output.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -161,8 +162,6 @@ const detail::JsonValue& empty_object() noexcept {
 /// flat and no exception is needed for expected failures.
 class RecordReader {
 public:
-    explicit RecordReader(const detail::JsonValue& root) { (void)root; }
-
     [[nodiscard]] bool ok() const noexcept { return !error_.has_value(); }
     [[nodiscard]] core::Error take_error() noexcept {
         if (!error_.has_value()) {
@@ -225,6 +224,18 @@ public:
             return 0;
         }
         return static_cast<std::uint64_t>(value->number_value);
+    }
+
+    /// Validates the presence and the type of one member without
+    /// retaining its value. The members the writer records for
+    /// inspection alone are checked this way, so a file the loader
+    /// accepts is a complete record of the documented format.
+    void require_member(const detail::JsonValue& parent, std::string_view name,
+                        detail::JsonValue::Kind kind) {
+        const detail::JsonValue* value = find(parent, name);
+        if (value == nullptr || value->kind != kind) {
+            fail_not_object(name);
+        }
     }
 
     /// Reads one array node as a vector of exactly three finite numbers.
@@ -339,6 +350,8 @@ std::string serialize_experiment_output(const ExperimentOutput& record) {
     writer.string_value(record.build.operating_system);
     writer.key("target_processor");
     writer.string_value(record.build.target_processor);
+    writer.key("executing_processor");
+    writer.string_value(record.build.executing_processor);
     writer.key("git_commit");
     writer.string_value(record.build.git_commit);
     writer.key("build_type");
@@ -554,8 +567,9 @@ std::string serialize_experiment_output(const ExperimentOutput& record) {
 
 core::VoidResult save_experiment_output(const ExperimentOutput& record, std::string_view path) {
     const std::string text = serialize_experiment_output(record);
-    // The temporary path carries a nanosecond timestamp so that concurrent
-    // runs writing to the same output path do not share a temporary file.
+    // The temporary path carries a unique monotonic clock reading so that
+    // concurrent runs writing to the same output path do not share a
+    // temporary file; the tick count needs no unit interpretation.
     const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::string temporary_path = std::format("{}.tmp{}", path, tick);
     {
@@ -595,6 +609,9 @@ core::VoidResult save_experiment_output(const ExperimentOutput& record, std::str
 core::Result<ExperimentOutput>
 load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
     std::string_view path) {
+    // The size bound of an untrusted record is the default output limit;
+    // the limit recorded inside the file itself is untrusted and cannot
+    // bound the read of that file.
     const std::uint64_t max_bytes = default_resource_limits().max_output_file_bytes;
     const core::Result<std::string> text = read_file(path, max_bytes);
     if (!text.has_value()) {
@@ -610,7 +627,7 @@ load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
                              "The output record is invalid: the document root is not an object."));
     }
 
-    RecordReader reader{*document};
+    RecordReader reader{};
     const std::string schema_version = reader.text(*document, "schema_version");
     if (reader.ok() && schema_version != core::OUTPUT_SCHEMA_VERSION) {
         return std::unexpected(core::make_error(
@@ -635,6 +652,7 @@ load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
     record.build.target_processor = reader.text(build, "target_processor");
     record.build.git_commit = reader.text(build, "git_commit");
     record.build.build_type = reader.text(build, "build_type");
+    record.build.executing_processor = reader.text(build, "executing_processor");
 
     const detail::JsonValue& units_node = reader.object(experiment, "units");
     const std::string system = reader.text(units_node, "system");
@@ -646,6 +664,17 @@ load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
     record.unit_convention.mass_scale = reader.number(units_node, "mass_scale");
     record.unit_convention.length_scale = reader.number(units_node, "length_scale");
     record.unit_convention.time_scale = reader.number(units_node, "time_scale");
+    // The unit labels are recorded for inspection and are not retained;
+    // their presence and shape are validated so an accepted file is a
+    // complete record of the documented format.
+    const detail::JsonValue& labels = reader.object(units_node, "labels");
+    reader.require_member(labels, "mass", detail::JsonValue::Kind::STRING);
+    reader.require_member(labels, "length", detail::JsonValue::Kind::STRING);
+    reader.require_member(labels, "time", detail::JsonValue::Kind::STRING);
+    reader.require_member(labels, "energy", detail::JsonValue::Kind::STRING);
+    reader.require_member(labels, "momentum", detail::JsonValue::Kind::STRING);
+    reader.require_member(labels, "angular_momentum", detail::JsonValue::Kind::STRING);
+    reader.require_member(labels, "acceleration", detail::JsonValue::Kind::STRING);
 
     const detail::JsonValue& parameters = reader.object(experiment, "model_parameters");
     record.model_parameters.gravitational_constant =
@@ -662,6 +691,17 @@ load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
     record.time_step = reader.number(solver, "time_step");
     record.requested_duration = reader.number(solver, "duration_requested");
     record.planned_steps = reader.count(solver, "steps_planned");
+    // The solver property members are recorded for inspection and are not
+    // retained; their presence and shape are validated.
+    const detail::JsonValue& properties = reader.object(solver, "properties");
+    reader.require_member(properties, "order", detail::JsonValue::Kind::NUMBER);
+    reader.require_member(properties, "fixed_step", detail::JsonValue::Kind::STRING);
+    reader.require_member(properties, "symplectic", detail::JsonValue::Kind::STRING);
+    reader.require_member(properties, "time_reversible", detail::JsonValue::Kind::STRING);
+    reader.require_member(properties, "explicit_method", detail::JsonValue::Kind::STRING);
+    reader.require_member(properties, "has_local_error_estimate", detail::JsonValue::Kind::STRING);
+    reader.require_member(properties, "problem_class", detail::JsonValue::Kind::STRING);
+    reader.require_member(properties, "limitations", detail::JsonValue::Kind::STRING);
 
     const detail::JsonValue& execution = reader.object(experiment, "execution");
     record.backend = reader.text(execution, "backend");
@@ -691,6 +731,17 @@ load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
     record.limits.max_output_samples = reader.count(limits_node, "max_output_samples");
     record.limits.max_output_file_bytes = reader.count(limits_node, "max_output_file_bytes");
     record.limits.max_wall_clock_seconds = reader.number(limits_node, "max_wall_clock_seconds");
+
+    // The diagnostics definitions are recorded for inspection and are not
+    // retained; each definition must be an object that carries its four
+    // documented members.
+    const detail::JsonValue& definitions = reader.array(experiment, "diagnostics_definitions");
+    for (const detail::JsonValue& definition : definitions.array) {
+        reader.require_member(definition, "name", detail::JsonValue::Kind::STRING);
+        reader.require_member(definition, "formula", detail::JsonValue::Kind::STRING);
+        reader.require_member(definition, "assumptions", detail::JsonValue::Kind::STRING);
+        reader.require_member(definition, "units", detail::JsonValue::Kind::STRING);
+    }
 
     const detail::JsonValue& initial_node = reader.object(*document, "initial_state");
     std::size_t body_count = 0;
@@ -773,6 +824,26 @@ load_experiment_output( // NOLINT(readability-function-cognitive-complexity)
 
     const detail::JsonValue& trajectory_node = reader.object(*document, "trajectory");
     record.trajectory_interval = reader.count(trajectory_node, "interval");
+    // The masses are recorded once for the whole trajectory and are not
+    // retained; they must be finite numbers, one per body.
+    const detail::JsonValue& trajectory_masses = reader.array(trajectory_node, "masses");
+    if (reader.ok() && trajectory_masses.array.size() != body_count) {
+        return std::unexpected(
+            core::make_error(core::ErrorCode::STORAGE_FAILURE,
+                             "The output record is invalid: the trajectory must carry one "
+                             "mass per body."));
+    }
+    const bool masses_are_finite = std::all_of(
+        trajectory_masses.array.begin(), trajectory_masses.array.end(),
+        [](const detail::JsonValue& mass) {
+            return mass.kind == detail::JsonValue::Kind::NUMBER && std::isfinite(mass.number_value);
+        });
+    if (!masses_are_finite) {
+        return std::unexpected(
+            core::make_error(core::ErrorCode::STORAGE_FAILURE,
+                             "The output record is invalid: a trajectory mass is not a finite "
+                             "number."));
+    }
     const detail::JsonValue& samples = reader.array(trajectory_node, "samples");
     if (reader.ok()) {
         record.trajectory.reserve(samples.array.size());

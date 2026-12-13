@@ -16,11 +16,16 @@
 #include "test_framework.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <numbers>
 #include <vector>
 
+#include "genesis/core/error.hpp"
 #include "genesis/math/tolerance.hpp"
+#include "genesis/math/vec3.hpp"
 #include "genesis/numerical/integrators.hpp"
 #include "genesis/physics/gravity/force.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 using genesis::math::Vec3;
 using genesis::numerical::IntegratorKind;
@@ -33,6 +38,24 @@ namespace {
 /// The evaluation time of the convergence measurements. It is not a
 /// multiple of the orbit period.
 constexpr double EVALUATION_TIME = 1.0;
+/// Step counts of the three convergence measurements; every consecutive
+/// pair holds the step ratio two from which the observed order follows.
+constexpr std::uint64_t COARSE_STEPS = 500;
+constexpr std::uint64_t MIDDLE_STEPS = 1000;
+constexpr std::uint64_t FINE_STEPS = 2000;
+/// Window around the expected order, accounting for the preasymptotic
+/// contribution at the coarsest step size.
+constexpr double ORDER_WINDOW = 0.15;
+/// Step size and count of the time reversal runs: five time units each
+/// way, short enough that the roundoff of the return stays small.
+constexpr double REVERSAL_TIME_STEP = 0.005;
+constexpr std::uint64_t REVERSAL_STEPS = 1000;
+/// Roundoff bound of the self adjoint return over two thousand steps.
+constexpr double REVERSAL_ATOL = 1e-10;
+constexpr double REVERSAL_RTOL = 1e-10;
+/// Position error floor that non reversible Euler must exceed on the
+/// return trip.
+constexpr double EULER_REVERSAL_ERROR_FLOOR = 1e-6;
 
 std::vector<Body> circular_pair() {
     return std::vector<Body>{
@@ -57,29 +80,49 @@ double position_error_at_fixed_time(IntegratorKind kind, std::uint64_t steps) {
         }
     }
     const Vec3 reference{0.5 * std::cos(EVALUATION_TIME), 0.5 * std::sin(EVALUATION_TIME), 0.0};
-    return genesis::math::norm(bodies[0].position - reference);
+    return genesis::math::norm(bodies.front().position - reference);
 }
 
 /// Observed order from two errors at step ratio 2.
 double observed_order(double coarse_error, double fine_error) {
-    return std::log(coarse_error / fine_error) / std::log(2.0);
+    return std::log(coarse_error / fine_error) / std::numbers::ln2;
 }
 
 /// Checks the observed order of one method within a window around the
-/// expected order. The window of plus or minus 0.15 accounts for the
-/// preasymptotic contribution at the coarsest step size.
+/// expected order.
 void check_order(IntegratorKind kind, double expected_order) {
-    const double coarse = position_error_at_fixed_time(kind, 500);
-    const double middle = position_error_at_fixed_time(kind, 1000);
-    const double fine = position_error_at_fixed_time(kind, 2000);
+    const double coarse = position_error_at_fixed_time(kind, COARSE_STEPS);
+    const double middle = position_error_at_fixed_time(kind, MIDDLE_STEPS);
+    const double fine = position_error_at_fixed_time(kind, FINE_STEPS);
     GENESIS_CHECK(coarse > middle);
     GENESIS_CHECK(middle > fine);
     const double first_order = observed_order(coarse, middle);
     const double second_order = observed_order(middle, fine);
-    GENESIS_CHECK(first_order > expected_order - 0.15);
-    GENESIS_CHECK(first_order < expected_order + 0.15);
-    GENESIS_CHECK(second_order > expected_order - 0.15);
-    GENESIS_CHECK(second_order < expected_order + 0.15);
+    GENESIS_CHECK(first_order > expected_order - ORDER_WINDOW);
+    GENESIS_CHECK(first_order < expected_order + ORDER_WINDOW);
+    GENESIS_CHECK(second_order > expected_order - ORDER_WINDOW);
+    GENESIS_CHECK(second_order < expected_order + ORDER_WINDOW);
+}
+
+/// Advances the bodies a fixed number of steps and reports whether every
+/// step succeeded.
+[[nodiscard]] bool advance_all(genesis::numerical::Integrator& integrator,
+                               // cppcheck-suppress constParameterReference
+                               std::vector<Body>& bodies, DirectForceEvaluator& evaluator,
+                               std::uint64_t steps) {
+    for (std::uint64_t step = 0; step < steps; ++step) {
+        if (!genesis::numerical::step_integrator(integrator, bodies, evaluator).has_value()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Flips the velocity of every body.
+void flip_velocities(std::vector<Body>& bodies) {
+    for (Body& body : bodies) {
+        body.velocity = -body.velocity;
+    }
 }
 
 GENESIS_TEST(convergence, velocity_verlet_is_second_order) {
@@ -98,33 +141,21 @@ GENESIS_TEST(convergence, velocity_verlet_is_time_reversible) {
     // Forward 1000 steps, velocity flip, 1000 steps back, flip back.
     std::vector<Body> bodies = circular_pair();
     const std::vector<Body> initial = bodies;
-    const double time_step = 0.005;
     DirectForceEvaluator evaluator{GravityParameters{1.0, 0.0}};
     auto integrator =
-        genesis::numerical::make_integrator(IntegratorKind::VELOCITY_VERLET, time_step);
+        genesis::numerical::make_integrator(IntegratorKind::VELOCITY_VERLET, REVERSAL_TIME_STEP);
     GENESIS_CHECK(integrator.has_value());
-    for (std::uint64_t step = 0; step < 1000; ++step) {
-        GENESIS_CHECK(
-            genesis::numerical::step_integrator(*integrator, bodies, evaluator).has_value());
-    }
-    for (Body& body : bodies) {
-        body.velocity = -body.velocity;
-    }
-    for (std::uint64_t step = 0; step < 1000; ++step) {
-        GENESIS_CHECK(
-            genesis::numerical::step_integrator(*integrator, bodies, evaluator).has_value());
-    }
-    for (Body& body : bodies) {
-        body.velocity = -body.velocity;
-    }
-    // Roundoff over two thousand steps keeps the return within 1e-10.
-    const genesis::math::Tolerance reversal_tolerance{1e-10, 1e-10};
-    GENESIS_CHECK(
-        genesis::math::nearly_equal(bodies[0].position, initial[0].position, reversal_tolerance));
-    GENESIS_CHECK(
-        genesis::math::nearly_equal(bodies[1].position, initial[1].position, reversal_tolerance));
-    GENESIS_CHECK(
-        genesis::math::nearly_equal(bodies[0].velocity, initial[0].velocity, reversal_tolerance));
+    GENESIS_CHECK(advance_all(*integrator, bodies, evaluator, REVERSAL_STEPS));
+    flip_velocities(bodies);
+    GENESIS_CHECK(advance_all(*integrator, bodies, evaluator, REVERSAL_STEPS));
+    flip_velocities(bodies);
+    const genesis::math::Tolerance reversal_tolerance{REVERSAL_ATOL, REVERSAL_RTOL};
+    GENESIS_CHECK(genesis::math::nearly_equal(bodies.front().position, initial.front().position,
+                                              reversal_tolerance));
+    GENESIS_CHECK(genesis::math::nearly_equal(bodies.back().position, initial.back().position,
+                                              reversal_tolerance));
+    GENESIS_CHECK(genesis::math::nearly_equal(bodies.front().velocity, initial.front().velocity,
+                                              reversal_tolerance));
 }
 
 GENESIS_TEST(convergence, explicit_euler_is_not_time_reversible) {
@@ -132,27 +163,16 @@ GENESIS_TEST(convergence, explicit_euler_is_not_time_reversible) {
     // documents the method property distinction.
     std::vector<Body> bodies = circular_pair();
     const std::vector<Body> initial = bodies;
-    const double time_step = 0.005;
     DirectForceEvaluator evaluator{GravityParameters{1.0, 0.0}};
     auto integrator =
-        genesis::numerical::make_integrator(IntegratorKind::EXPLICIT_EULER, time_step);
+        genesis::numerical::make_integrator(IntegratorKind::EXPLICIT_EULER, REVERSAL_TIME_STEP);
     GENESIS_CHECK(integrator.has_value());
-    for (std::uint64_t step = 0; step < 1000; ++step) {
-        GENESIS_CHECK(
-            genesis::numerical::step_integrator(*integrator, bodies, evaluator).has_value());
-    }
-    for (Body& body : bodies) {
-        body.velocity = -body.velocity;
-    }
-    for (std::uint64_t step = 0; step < 1000; ++step) {
-        GENESIS_CHECK(
-            genesis::numerical::step_integrator(*integrator, bodies, evaluator).has_value());
-    }
-    for (Body& body : bodies) {
-        body.velocity = -body.velocity;
-    }
-    const double error = genesis::math::norm(bodies[0].position - initial[0].position);
-    GENESIS_CHECK(error > 1e-6);
+    GENESIS_CHECK(advance_all(*integrator, bodies, evaluator, REVERSAL_STEPS));
+    flip_velocities(bodies);
+    GENESIS_CHECK(advance_all(*integrator, bodies, evaluator, REVERSAL_STEPS));
+    flip_velocities(bodies);
+    const double error = genesis::math::norm(bodies.front().position - initial.front().position);
+    GENESIS_CHECK(error > EULER_REVERSAL_ERROR_FLOOR);
 }
 
 GENESIS_TEST(convergence, invalid_step_sizes_are_rejected) {

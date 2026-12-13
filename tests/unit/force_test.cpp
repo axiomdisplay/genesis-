@@ -8,9 +8,13 @@
 #include "test_framework.hpp"
 
 #include <cmath>
+#include <ranges>
 #include <vector>
 
+#include "genesis/core/error.hpp"
+#include "genesis/math/vec3.hpp"
 #include "genesis/physics/gravity/force.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 using genesis::math::Vec3;
 using genesis::physics::gravity::Body;
@@ -27,15 +31,32 @@ constexpr double TIGHT_RTOL = 1e-15;
 //   a_1 = G m_2 (x_2 - x_1) / r^3 = 1.5 * 3 * 4 / 64 = 0.28125.
 //   a_2 = G m_1 (x_1 - x_2) / r^3 = 1.5 * 2 * (-4) / 64 = -0.1875.
 //   m_1 a_1 + m_2 a_2 = 0.5625 - 0.5625 = 0 exactly.
+constexpr double FIXTURE_G = 1.5;
+constexpr double FIXTURE_MASS_FIRST = 2.0;
+constexpr double FIXTURE_MASS_SECOND = 3.0;
+constexpr double FIXTURE_SEPARATION = 4.0;
+// Expected accelerations of the two body fixture, from the comment above.
+constexpr double EXPECTED_ACCELERATION_FIRST = 0.28125;
+constexpr double EXPECTED_ACCELERATION_SECOND = -0.1875;
+// Distinct positions of the rotation covariance case: exact dyadic values
+// whose quarter turn is again exact.
+constexpr Vec3 ROTATION_POSITION_FIRST{1.0, 2.0, 3.0};
+constexpr Vec3 ROTATION_POSITION_SECOND{4.0, -1.0, 0.5};
+// The shared position of the coincident bodies case.
+constexpr Vec3 COINCIDENT_POSITION{1.0, 2.0, 3.0};
+// Softening length of the softened denominator case, where the softening
+// and the separation are both one.
+constexpr double SOFTENED_SOFTENING = 1.0;
+
 std::vector<Body> two_body_system() {
     return std::vector<Body>{
-        Body{2.0, Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
-        Body{3.0, Vec3{4.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
+        Body{FIXTURE_MASS_FIRST, Vec3{0.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
+        Body{FIXTURE_MASS_SECOND, Vec3{FIXTURE_SEPARATION, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
     };
 }
 
 GravityParameters exact_parameters() {
-    return GravityParameters{1.5, 0.0};
+    return GravityParameters{FIXTURE_G, 0.0};
 }
 
 GENESIS_TEST(force, two_body_acceleration) {
@@ -43,12 +64,14 @@ GENESIS_TEST(force, two_body_acceleration) {
     std::vector<Vec3> accelerations(bodies.size());
     DirectForceEvaluator evaluator{exact_parameters()};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
-    GENESIS_CHECK_NEAR(accelerations[0].x, 0.28125, TIGHT_ATOL, TIGHT_RTOL);
-    GENESIS_CHECK_NEAR(accelerations[0].y, 0.0, TIGHT_ATOL, TIGHT_RTOL);
-    GENESIS_CHECK_NEAR(accelerations[0].z, 0.0, TIGHT_ATOL, TIGHT_RTOL);
-    GENESIS_CHECK_NEAR(accelerations[1].x, -0.1875, TIGHT_ATOL, TIGHT_RTOL);
-    GENESIS_CHECK_NEAR(accelerations[1].y, 0.0, TIGHT_ATOL, TIGHT_RTOL);
-    GENESIS_CHECK_NEAR(accelerations[1].z, 0.0, TIGHT_ATOL, TIGHT_RTOL);
+    GENESIS_CHECK_NEAR(accelerations.front().x, EXPECTED_ACCELERATION_FIRST, TIGHT_ATOL,
+                       TIGHT_RTOL);
+    GENESIS_CHECK_NEAR(accelerations.front().y, 0.0, TIGHT_ATOL, TIGHT_RTOL);
+    GENESIS_CHECK_NEAR(accelerations.front().z, 0.0, TIGHT_ATOL, TIGHT_RTOL);
+    GENESIS_CHECK_NEAR(accelerations.back().x, EXPECTED_ACCELERATION_SECOND, TIGHT_ATOL,
+                       TIGHT_RTOL);
+    GENESIS_CHECK_NEAR(accelerations.back().y, 0.0, TIGHT_ATOL, TIGHT_RTOL);
+    GENESIS_CHECK_NEAR(accelerations.back().z, 0.0, TIGHT_ATOL, TIGHT_RTOL);
 }
 
 GENESIS_TEST(force, net_internal_force_is_zero) {
@@ -57,7 +80,8 @@ GENESIS_TEST(force, net_internal_force_is_zero) {
     std::vector<Vec3> accelerations(bodies.size());
     DirectForceEvaluator evaluator{exact_parameters()};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
-    const Vec3 net = accelerations[0] * bodies[0].mass + accelerations[1] * bodies[1].mass;
+    const Vec3 net =
+        accelerations.front() * bodies.front().mass + accelerations.back() * bodies.back().mass;
     GENESIS_CHECK_NEAR(net.x + net.y + net.z, 0.0, 1e-15, 0.0);
 }
 
@@ -68,8 +92,8 @@ GENESIS_TEST(force, equal_and_opposite_pair_contribution) {
     std::vector<Vec3> accelerations(bodies.size());
     DirectForceEvaluator evaluator{exact_parameters()};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
-    const Vec3 force_on_first = accelerations[0] * bodies[0].mass;
-    const Vec3 force_on_second = accelerations[1] * bodies[1].mass;
+    const Vec3 force_on_first = accelerations.front() * bodies.front().mass;
+    const Vec3 force_on_second = accelerations.back() * bodies.back().mass;
     GENESIS_CHECK_NEAR(force_on_first.x, -force_on_second.x, 1e-15, 0.0);
     GENESIS_CHECK_NEAR(force_on_first.y, -force_on_second.y, 1e-15, 0.0);
     GENESIS_CHECK_NEAR(force_on_first.z, -force_on_second.z, 1e-15, 0.0);
@@ -91,10 +115,13 @@ GENESIS_TEST(force, translation_invariance) {
     DirectForceEvaluator evaluator{exact_parameters()};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
     GENESIS_CHECK(evaluator.evaluate(shifted, shifted_accelerations).has_value());
-    for (std::size_t index = 0; index < bodies.size(); ++index) {
-        GENESIS_CHECK_NEAR(shifted_accelerations[index].x, accelerations[index].x, 1e-15, 1e-12);
-        GENESIS_CHECK_NEAR(shifted_accelerations[index].y, accelerations[index].y, 1e-15, 1e-12);
-        GENESIS_CHECK_NEAR(shifted_accelerations[index].z, accelerations[index].z, 1e-15, 1e-12);
+    // The two lists hold one entry per body of the fixture, so every
+    // zipped pair is well formed.
+    for (const auto& [acceleration, shifted_acceleration] :
+         std::views::zip(accelerations, shifted_accelerations)) {
+        GENESIS_CHECK_NEAR(shifted_acceleration.x, acceleration.x, 1e-15, 1e-12);
+        GENESIS_CHECK_NEAR(shifted_acceleration.y, acceleration.y, 1e-15, 1e-12);
+        GENESIS_CHECK_NEAR(shifted_acceleration.z, acceleration.z, 1e-15, 1e-12);
     }
 }
 
@@ -102,8 +129,8 @@ GENESIS_TEST(force, rotation_covariance) {
     // A quarter turn about z maps (x, y, z) to (-y, x, z); accelerations
     // rotate identically. The rotation matrix entries 0 and 1 are exact.
     std::vector<Body> bodies = two_body_system();
-    bodies[0].position = Vec3{1.0, 2.0, 3.0};
-    bodies[1].position = Vec3{4.0, -1.0, 0.5};
+    bodies.front().position = ROTATION_POSITION_FIRST;
+    bodies.back().position = ROTATION_POSITION_SECOND;
     std::vector<Body> rotated = bodies;
     for (Body& body : rotated) {
         body.position = Vec3{-body.position.y, body.position.x, body.position.z};
@@ -113,17 +140,20 @@ GENESIS_TEST(force, rotation_covariance) {
     DirectForceEvaluator evaluator{exact_parameters()};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
     GENESIS_CHECK(evaluator.evaluate(rotated, rotated_accelerations).has_value());
-    for (std::size_t index = 0; index < bodies.size(); ++index) {
-        GENESIS_CHECK_NEAR(rotated_accelerations[index].x, -accelerations[index].y, 1e-15, 1e-12);
-        GENESIS_CHECK_NEAR(rotated_accelerations[index].y, accelerations[index].x, 1e-15, 1e-12);
-        GENESIS_CHECK_NEAR(rotated_accelerations[index].z, accelerations[index].z, 1e-15, 1e-12);
+    // The two lists hold one entry per body of the fixture, so every
+    // zipped pair is well formed.
+    for (const auto& [acceleration, rotated_acceleration] :
+         std::views::zip(accelerations, rotated_accelerations)) {
+        GENESIS_CHECK_NEAR(rotated_acceleration.x, -acceleration.y, 1e-15, 1e-12);
+        GENESIS_CHECK_NEAR(rotated_acceleration.y, acceleration.x, 1e-15, 1e-12);
+        GENESIS_CHECK_NEAR(rotated_acceleration.z, acceleration.z, 1e-15, 1e-12);
     }
 }
 
 GENESIS_TEST(force, coincident_bodies_are_rejected) {
     std::vector<Body> bodies{
-        Body{1.0, Vec3{1.0, 2.0, 3.0}, Vec3{0.0, 0.0, 0.0}},
-        Body{1.0, Vec3{1.0, 2.0, 3.0}, Vec3{0.0, 0.0, 0.0}},
+        Body{1.0, COINCIDENT_POSITION, Vec3{0.0, 0.0, 0.0}},
+        Body{1.0, COINCIDENT_POSITION, Vec3{0.0, 0.0, 0.0}},
     };
     std::vector<Vec3> accelerations(bodies.size());
     DirectForceEvaluator evaluator{exact_parameters()};
@@ -141,11 +171,11 @@ GENESIS_TEST(force, softened_acceleration_at_nonzero_distance) {
         Body{1.0, Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 0.0, 0.0}},
     };
     std::vector<Vec3> accelerations(bodies.size());
-    DirectForceEvaluator evaluator{GravityParameters{1.0, 1.0}};
+    DirectForceEvaluator evaluator{GravityParameters{1.0, SOFTENED_SOFTENING}};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
     const double expected = 1.0 / std::pow(2.0, 1.5);
-    GENESIS_CHECK_NEAR(accelerations[0].x, expected, 1e-15, 1e-12);
-    GENESIS_CHECK_NEAR(accelerations[1].x, -expected, 1e-15, 1e-12);
+    GENESIS_CHECK_NEAR(accelerations.front().x, expected, 1e-15, 1e-12);
+    GENESIS_CHECK_NEAR(accelerations.back().x, -expected, 1e-15, 1e-12);
 }
 
 GENESIS_TEST(force, softened_model_accepts_coincident_bodies) {
@@ -158,9 +188,9 @@ GENESIS_TEST(force, softened_model_accepts_coincident_bodies) {
     std::vector<Vec3> accelerations(bodies.size());
     DirectForceEvaluator evaluator{GravityParameters{1.0, 0.5}};
     GENESIS_CHECK(evaluator.evaluate(bodies, accelerations).has_value());
-    GENESIS_CHECK_NEAR(accelerations[0].x, 0.0, 1e-15, 0.0);
-    GENESIS_CHECK_NEAR(accelerations[0].y, 0.0, 1e-15, 0.0);
-    GENESIS_CHECK_NEAR(accelerations[0].z, 0.0, 1e-15, 0.0);
+    GENESIS_CHECK_NEAR(accelerations.front().x, 0.0, 1e-15, 0.0);
+    GENESIS_CHECK_NEAR(accelerations.front().y, 0.0, 1e-15, 0.0);
+    GENESIS_CHECK_NEAR(accelerations.front().z, 0.0, 1e-15, 0.0);
 }
 
 GENESIS_TEST(force, evaluation_counters) {

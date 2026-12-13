@@ -1,14 +1,16 @@
 // GENESIS data: internal strict JSON reader used by the output loader.
 //
 // The reader accepts the JSON subset written by the output writer:
-// objects, arrays, strings, and numbers. Booleans and null are rejected.
-// Parsing is depth limited and allocation is proportional to the input
-// size, which the loader bounds before reading. This header is internal to
-// the data layer.
+// objects, arrays, strings, and numbers. Booleans and null are rejected,
+// as are raw control characters in strings and duplicate object member
+// names, both required to be absent by RFC 8259. Parsing is depth limited
+// and allocation is proportional to the input size, which the loader
+// bounds before reading. This header is internal to the data layer.
 
 #ifndef GENESIS_DATA_DETAIL_JSON_READER_HPP
 #define GENESIS_DATA_DETAIL_JSON_READER_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>

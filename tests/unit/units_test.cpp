@@ -47,6 +47,9 @@ GENESIS_TEST(units, validate_convention) {
     GENESIS_CHECK(!genesis::units::validate_convention(si_with_scales).has_value());
 }
 
+// The label comparison is one flat sequence over the documented label
+// set; splitting it would obscure which labels are covered.
+// NOLINTBEGIN(readability-function-cognitive-complexity)
 GENESIS_TEST(units, labels_distinguish_conventions) {
     GENESIS_CHECK(genesis::units::mass_label(SystemKind::SI) == "kg");
     GENESIS_CHECK(genesis::units::length_label(SystemKind::SI) == "m");
@@ -55,7 +58,7 @@ GENESIS_TEST(units, labels_distinguish_conventions) {
     // Normalized labels must not reuse SI labels, GENESIS section 8.3.
     const std::string_view normalized_mass = genesis::units::mass_label(SystemKind::NORMALIZED);
     GENESIS_CHECK(normalized_mass != "kg");
-    GENESIS_CHECK(normalized_mass.find("mass") != std::string_view::npos);
+    GENESIS_CHECK(normalized_mass.contains("mass"));
     GENESIS_CHECK(genesis::units::length_label(SystemKind::NORMALIZED) != "m");
     GENESIS_CHECK(genesis::units::time_label(SystemKind::NORMALIZED) != "s");
     GENESIS_CHECK(genesis::units::energy_label(SystemKind::NORMALIZED) != "J");
@@ -63,6 +66,7 @@ GENESIS_TEST(units, labels_distinguish_conventions) {
     GENESIS_CHECK(genesis::units::angular_momentum_label(SystemKind::NORMALIZED) != "kg m^2 s^-1");
     GENESIS_CHECK(genesis::units::acceleration_label(SystemKind::NORMALIZED) != "m s^-2");
 }
+// NOLINTEND(readability-function-cognitive-complexity)
 
 GENESIS_TEST(units, si_convention_scales_are_one) {
     const UnitConvention si = genesis::units::si_convention();

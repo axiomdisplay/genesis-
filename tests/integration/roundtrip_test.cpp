@@ -12,19 +12,16 @@
 #include "test_framework.hpp"
 
 #include <cstdio>
+#include <ranges>
 #include <string>
-#include <utility>
 #include <vector>
 
+#include "genesis/core/error.hpp"
 #include "genesis/data/config.hpp"
 #include "genesis/data/output.hpp"
 #include "genesis/experiment/runner.hpp"
-#include "genesis/numerical/integrators.hpp"
-#include "genesis/units/units.hpp"
 
 using genesis::data::CompletionKind;
-using genesis::numerical::IntegratorKind;
-using genesis::units::SystemKind;
 
 namespace {
 
@@ -63,6 +60,11 @@ position = [-0.5, 0.0, 0.0]
 velocity = [0.0, -0.5, 0.0]
 )toml";
 
+// The comparison is one flat sequence of independent field checks in the
+// documented record order; splitting it would scatter the round trip
+// contract across fragments without lowering the complexity of any
+// meaningful part.
+// NOLINTBEGIN(readability-function-cognitive-complexity)
 GENESIS_TEST(roundtrip, run_save_load_compare) {
     const auto config = genesis::data::parse_experiment_config(CONFIG_TEXT);
     GENESIS_CHECK(config.has_value());
@@ -96,7 +98,9 @@ GENESIS_TEST(roundtrip, run_save_load_compare) {
     GENESIS_CHECK(loaded->initial_state.masses == run->initial_state.masses);
     GENESIS_CHECK(loaded->initial_state.positions == run->initial_state.positions);
     GENESIS_CHECK(loaded->final_state.has_value() && run->final_state.has_value());
-    GENESIS_CHECK(loaded->final_state->positions == run->final_state->positions);
+    if (loaded->final_state.has_value() && run->final_state.has_value()) {
+        GENESIS_CHECK(loaded->final_state->positions == run->final_state->positions);
+    }
     GENESIS_CHECK(loaded->trajectory.size() == run->trajectory.size());
     GENESIS_CHECK(loaded->trajectory.back().step == run->trajectory.back().step);
     GENESIS_CHECK(loaded->trajectory.back().time == run->trajectory.back().time);
@@ -109,7 +113,11 @@ GENESIS_TEST(roundtrip, run_save_load_compare) {
     GENESIS_CHECK(loaded->statistics.force_evaluations == run->statistics.force_evaluations);
     std::remove("roundtrip.genesis.json");
 }
+// NOLINTEND(readability-function-cognitive-complexity)
 
+// The checklist is one flat sequence of presence checks that follows the
+// Appendix C order; splitting it would obscure which fields are covered.
+// NOLINTBEGIN(readability-function-cognitive-complexity)
 GENESIS_TEST(roundtrip, provenance_fields_are_present) {
     // GENESIS Appendix C checklist for this version.
     const auto config = genesis::data::parse_experiment_config(CONFIG_TEXT);
@@ -118,9 +126,7 @@ GENESIS_TEST(roundtrip, provenance_fields_are_present) {
     GENESIS_CHECK(run.has_value());
     const std::string text = genesis::data::serialize_experiment_output(*run);
 
-    const auto present = [&text](std::string_view key) {
-        return text.find(key) != std::string::npos;
-    };
+    const auto present = [&text](std::string_view key) { return text.contains(key); };
     GENESIS_CHECK(present("\"schema_version\""));
     GENESIS_CHECK(present("\"name\""));
     GENESIS_CHECK(present("\"model\""));
@@ -151,9 +157,13 @@ GENESIS_TEST(roundtrip, provenance_fields_are_present) {
     GENESIS_CHECK(present("\"assumptions\""));
     GENESIS_CHECK(present("\"units\""));
     // Normalized units never use SI labels, GENESIS section 8.3.
-    GENESIS_CHECK(text.find("\"mass\":\"kg\"") == std::string::npos);
+    GENESIS_CHECK(!text.contains("\"mass\":\"kg\""));
 }
+// NOLINTEND(readability-function-cognitive-complexity)
 
+// The pairwise comparison walks the two records in lockstep; the count
+// checks above establish that every zipped pair is well formed.
+// NOLINTBEGIN(readability-function-cognitive-complexity)
 GENESIS_TEST(roundtrip, repeated_run_is_bitwise_identical) {
     const auto config = genesis::data::parse_experiment_config(CONFIG_TEXT);
     GENESIS_CHECK(config.has_value());
@@ -163,17 +173,21 @@ GENESIS_TEST(roundtrip, repeated_run_is_bitwise_identical) {
     GENESIS_CHECK(second.has_value());
     GENESIS_CHECK(first->trajectory.size() == second->trajectory.size());
     GENESIS_CHECK(first->trajectory.size() > 1);
-    for (std::size_t index = 0; index < first->trajectory.size(); ++index) {
-        GENESIS_CHECK(first->trajectory[index].positions == second->trajectory[index].positions);
-        GENESIS_CHECK(first->trajectory[index].velocities == second->trajectory[index].velocities);
-        GENESIS_CHECK(first->trajectory[index].time == second->trajectory[index].time);
+    // The two runs hold the same sample counts, so every zipped pair is
+    // well formed.
+    for (const auto& [first_sample, second_sample] :
+         std::views::zip(first->trajectory, second->trajectory)) {
+        GENESIS_CHECK(first_sample.positions == second_sample.positions);
+        GENESIS_CHECK(first_sample.velocities == second_sample.velocities);
+        GENESIS_CHECK(first_sample.time == second_sample.time);
     }
     GENESIS_CHECK(first->diagnostics.size() == second->diagnostics.size());
-    for (std::size_t index = 0; index < first->diagnostics.size(); ++index) {
-        GENESIS_CHECK(first->diagnostics[index].snapshot.total_energy ==
-                      second->diagnostics[index].snapshot.total_energy);
+    for (const auto& [first_sample, second_sample] :
+         std::views::zip(first->diagnostics, second->diagnostics)) {
+        GENESIS_CHECK(first_sample.snapshot.total_energy == second_sample.snapshot.total_energy);
     }
 }
+// NOLINTEND(readability-function-cognitive-complexity)
 
 GENESIS_TEST(roundtrip, singular_initial_state_reports_numerical_failure) {
     std::string text = CONFIG_TEXT;

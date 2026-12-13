@@ -29,7 +29,7 @@ configurations.
 
 ## Build configurations
 
-The repository provides CMake presets. The GCC and Clang compiler families carry the tested warning set; the build stops with an explicit message for any other compiler, including MSVC:
+The repository provides CMake presets. The GCC and Clang compiler families carry the tested warning set; the build stops with an explicit message for every other compiler, including MSVC:
 
 | Preset | Purpose |
 |---|---|
@@ -81,12 +81,19 @@ holds one body at one sampled step. The columns are documented in
 
 ### `genesis benchmark gravity`
 
-Runs the small deterministic benchmark cases of the founding specification
-and prints wall clock time, force evaluations, pair interactions, and steps
-per second for each body count, together with the software identity. The
-command states that hardware and machine load must be recorded alongside
-the numbers. Automated regression gating is deferred with the recorded
-decision [../decisions/ADR-015-benchmark-scope.md](../decisions/ADR-015-benchmark-scope.md).
+Runs the small deterministic benchmark cases of the founding specification.
+Each case discards one warm up run and measures five repetitions, and the
+command prints the software identity, the compiler and version, the build
+type, the operating system, the target and the executing processor, the
+thread count, the warm up and repetition policy, the timing method, and
+the statistical summary line, followed by a table of the median and the
+minimum wall clock seconds, the process CPU time, the time per step, the
+steps per second, the bodies per second, the relative total energy drift,
+the force evaluations, and the pair interactions of each body count. The
+command states that the machine load during the measurement is recorded
+by the operator alongside the numbers. Automated regression gating and
+memory measurement are deferred with the recorded decision
+[../decisions/ADR-015-benchmark-scope.md](../decisions/ADR-015-benchmark-scope.md).
 
 ## Exit codes
 

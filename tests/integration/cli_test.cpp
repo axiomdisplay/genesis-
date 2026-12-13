@@ -7,17 +7,25 @@
 
 #include "test_framework.hpp"
 
-#include <sys/wait.h>
+#include <sys/wait.h> // NOLINT(misc-include-cleaner)
+// The wait status macros below come from this system header, which the
+// analysis tool does not model for macros.
 
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 namespace {
 
 namespace fs = std::filesystem;
+
+// Exit code returned when the command could not run at all.
+constexpr int COMMAND_NOT_RUN = 127;
 
 const std::string VALID_CONFIG = R"toml(
 schema_version = "0.1"
@@ -50,7 +58,11 @@ position = [-0.5, 0.0, 0.0]
 velocity = [0.0, -0.5, 0.0]
 )toml";
 
-std::string write_file(const std::string& name, const std::string& content) {
+/// Writes the content to a file of the given name below the shared
+/// temporary directory of the suite. Every call site passes the literal
+/// file name first, matching the documented configuration names.
+std::string write_file(const std::string& name, // NOLINT(bugprone-easily-swappable-parameters)
+                       const std::string& content) {
     const fs::path directory = fs::temp_directory_path() / "genesis_cli_tests";
     fs::create_directories(directory);
     const fs::path path = directory / name;
@@ -59,15 +71,18 @@ std::string write_file(const std::string& name, const std::string& content) {
     return path.string();
 }
 
-/// Runs the command and returns its exit code, or 127 when the process
-/// could not run.
+/// Runs the command and returns its exit code, or the sentinel when the
+/// process could not run.
 int run_cli(const std::string& arguments) {
     const std::string command = std::format("'{}' {}", GENESIS_CLI_PATH, arguments);
-    const int status = std::system(command.c_str());
-    if (status == -1 || !WIFEXITED(status)) {
-        return 127;
+    // The command line interface is a separate process; invoking it
+    // through the shell is the documented test approach of this POSIX
+    // host suite (docs/developer-guide/testing.md).
+    const int status = std::system(command.c_str()); // NOLINT(bugprone-command-processor)
+    if (status == -1 || !WIFEXITED(status)) {        // NOLINT(misc-include-cleaner)
+        return COMMAND_NOT_RUN;
     }
-    return WEXITSTATUS(status);
+    return WEXITSTATUS(status); // NOLINT(misc-include-cleaner)
 }
 
 GENESIS_TEST(cli, version_prints_and_exits_zero) {
@@ -89,7 +104,9 @@ GENESIS_TEST(cli, validate_rejects_invalid_config) {
 
 GENESIS_TEST(cli, validate_rejects_unknown_schema) {
     std::string future = VALID_CONFIG;
-    future.replace(future.find("\"0.1\""), 5, "\"0.2\"");
+    constexpr std::string_view SCHEMA_FROM = "\"0.1\"";
+    constexpr std::string_view SCHEMA_TO = "\"0.2\"";
+    future.replace(future.find(SCHEMA_FROM), SCHEMA_FROM.size(), SCHEMA_TO);
     const std::string path = write_file("future.toml", future);
     GENESIS_CHECK(run_cli(std::format("validate '{}'", path)) == 3);
 }

@@ -1,0 +1,29 @@
+# clang-tidy configuration for the test suites.
+#
+# The test translation units use the macro harness recorded as a scoped
+# deviation in ADR-012 and in the deviation record at the top of
+# tests/support/test_framework.hpp (IC23 section 17). This configuration
+# inherits every project check and disables only the checks whose findings
+# originate in code the macros expand to, which the hand written test
+# cases cannot influence:
+#   - modernize-use-std-print: the harness reports through its own print
+#     helper, called from the expanded assertion macros.
+#   - cppcoreguidelines-pro-type-vararg: the assertion macros accept a
+#     variadic message tail by design.
+#   - cppcoreguidelines-avoid-do-while: the statement wrapper macro is a
+#     do while loop.
+#   - readability-math-missing-parentheses: the assertion macros compare
+#     expression pairs in their documented identity form.
+#   - bugprone-throwing-static-initialization: the harness registers the
+#     test cases in a static registry that the macros populate.
+#
+# The scope is reevaluated together with the harness deviation at the v0.5
+# milestone.
+
+InheritParentConfig: true
+Checks: >
+  -modernize-use-std-print,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-avoid-do-while,
+  -readability-math-missing-parentheses,
+  -bugprone-throwing-static-initialization

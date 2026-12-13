@@ -3,8 +3,9 @@
 //
 // Three methods are implemented, each with the exact variant documented in
 // docs/numerical-methods/. Velocity Verlet is the default orbital
-// integrator, as required by GENESIS section 10.2 and ADR-004. The two
-// Euler methods are comparison methods.
+// integrator, as required by GENESIS section 10.4 and ADR-004; section 10.2
+// forbids explicit Euler as the default. The two Euler methods are
+// comparison methods.
 //
 // Contract: an integrator advances the bodies in place, one fixed step per
 // call, using the provided evaluator for acceleration field evaluations.

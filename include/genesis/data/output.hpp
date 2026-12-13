@@ -46,7 +46,12 @@ struct BuildRecord {
     std::string compiler;
     std::string compiler_version;
     std::string operating_system;
+    /// Processor architecture the compiler targeted.
     std::string target_processor;
+    /// Model of the processor that executed the run, as the operating
+    /// system reports it; the empty string where the system exposes no
+    /// model (GENESIS section 14.2).
+    std::string executing_processor;
     std::string git_commit;
     std::string build_type;
 };
@@ -148,9 +153,9 @@ struct ExperimentOutput {
                                                       std::string_view path);
 
 /// Loads and validates one output record. The file is treated as untrusted
-/// input: its size is checked against the configured limit before reading,
-/// and the parsed structure is validated against the schema before any
-/// allocation proportional to the body or sample count. Fails with
+/// input: its size is checked against the default output size limit before
+/// reading, and the parsed structure is validated against the schema before
+/// any allocation proportional to the body or sample count. Fails with
 /// UNSUPPORTED_SCHEMA for an unknown schema version and STORAGE_FAILURE for
 /// malformed or oversized files.
 [[nodiscard]] core::Result<ExperimentOutput> load_experiment_output(std::string_view path);

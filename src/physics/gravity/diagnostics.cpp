@@ -73,13 +73,10 @@ core::Result<DiagnosticsSnapshot> compute_diagnostics(std::span<const Body> bodi
                                          accelerations.size(), bodies.size())));
     }
 
+    // Value initialization zeroes every member of the snapshot, which the
+    // accumulation below builds on; the separations member keeps its
+    // empty optional state.
     DiagnosticsSnapshot snapshot{};
-    snapshot.total_mass = 0.0;
-    snapshot.total_linear_momentum = math::Vec3{0.0, 0.0, 0.0};
-    snapshot.total_angular_momentum = math::Vec3{0.0, 0.0, 0.0};
-    snapshot.kinetic_energy = 0.0;
-    snapshot.potential_energy = 0.0;
-    snapshot.max_acceleration_magnitude = 0.0;
 
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     // The loop condition bounds every index; the body index names the

@@ -77,8 +77,9 @@ Every command documents its exit codes in
 | [Build and usage](docs/user-guide/build-and-usage.md) | Toolchain, commands, exit codes, logging. |
 | [Configuration schema](docs/user-guide/configuration-schema.md) | Every configuration key and its rules. |
 | [Output format](docs/user-guide/output-format.md) | Record structure and schema versioning. |
+| [API reference](docs/reference/api.md) | Module map of the public headers. |
 | [Testing](docs/developer-guide/testing.md) | Test strategy and how to run it. |
-| [Decisions](docs/decisions/) | Architecture decision records. |
+| [Decisions](docs/decisions/README.md) | Architecture decision records. |
 
 ## Scope boundaries
 
@@ -88,4 +89,4 @@ the roadmap of GENESIS.md; none of them is implemented in this version.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

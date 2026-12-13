@@ -24,11 +24,16 @@
 #include "test_framework.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <numeric>
 #include <vector>
 
+#include "genesis/math/vec3.hpp"
 #include "genesis/numerical/integrators.hpp"
-#include "genesis/physics/gravity/diagnostics.hpp"
 #include "genesis/physics/gravity/force.hpp"
+#include "genesis/physics/gravity/model.hpp"
 
 using genesis::math::Vec3;
 using genesis::numerical::IntegratorKind;
@@ -39,6 +44,25 @@ using genesis::physics::gravity::GravityParameters;
 namespace {
 
 constexpr double TIGHT_ATOL = 1e-15;
+// Position error bound of the circular orbit case: a second order method
+// with h = 6.28e-3 has h^2 = 3.9e-5, and the bound carries a wide margin
+// over that estimate.
+constexpr double CIRCULAR_POSITION_BOUND = 1e-4;
+// Position error bounds of the Kepler and the softened orbit cases:
+// h = 3.1e-3 with h^2 = 9.9e-6 and an eccentricity dependent constant;
+// the bounds carry a wide margin.
+constexpr double KEPLER_POSITION_BOUND = 1e-3;
+// Relative energy conservation bound of the Kepler case.
+constexpr double KEPLER_ENERGY_RTOL = 1e-6;
+// Relative energy bound of the bounded symplectic oscillation over twenty
+// periods at h = 0.02: h^2 scale with a wide margin.
+constexpr double LONG_RUN_ENERGY_RTOL = 1e-3;
+// Step count and size of the long run: twenty periods at h = 0.02.
+constexpr std::uint64_t LONG_RUN_STEPS = 6284; // 20 * 2 pi / 0.02, rounded up.
+constexpr double LONG_RUN_TIME_STEP = 0.02;
+// Relative energy drift that explicit Euler must exceed over the long
+// run: first order drift over twenty periods exceeds ten percent.
+constexpr double EULER_DRIFT_FLOOR = 0.1;
 
 std::vector<Body> circular_pair() {
     return std::vector<Body>{
@@ -47,7 +71,13 @@ std::vector<Body> circular_pair() {
     };
 }
 
-/// Advances the bodies n steps with the selected method.
+/// Advances the bodies n steps with the selected method. The step size
+/// precedes the step count, matching the order of every call site and of
+/// the documented integrator configuration.
+// The bodies advance in place through the integrator steps, so the
+// reference cannot be const; the analysis models a single call path.
+// cppcheck-suppress constParameterReference
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 bool advance(std::vector<Body>& bodies, IntegratorKind kind, double time_step,
              std::uint64_t steps) {
     DirectForceEvaluator evaluator{GravityParameters{1.0, 0.0}};
@@ -63,20 +93,28 @@ bool advance(std::vector<Body>& bodies, IntegratorKind kind, double time_step,
     }
     return true;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 /// Total energy of a body set under G = 1 without softening.
 double total_energy(const std::vector<Body>& bodies) {
-    double kinetic = 0.0;
-    for (const Body& body : bodies) {
-        kinetic += 0.5 * body.mass * genesis::math::squared_norm(body.velocity);
-    }
+    const double kinetic =
+        std::accumulate(bodies.begin(), bodies.end(), 0.0, [](double sum, const Body& body) {
+            return sum + 0.5 * body.mass * genesis::math::squared_norm(body.velocity);
+        });
     double potential = 0.0;
+    // Both loop conditions bound their indices, which name the two bodies
+    // of every unordered pair; the pairwise traversal mirrors the fused
+    // pair pass of the diagnostics evaluator, so it stays a loop.
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    // cppcheck-suppress useStlAlgorithm
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         for (std::size_t j = i + 1; j < bodies.size(); ++j) {
+            // cppcheck-suppress useStlAlgorithm
             potential -= bodies[i].mass * bodies[j].mass /
                          genesis::math::norm(bodies[j].position - bodies[i].position);
         }
     }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     return kinetic + potential;
 }
 
@@ -85,18 +123,17 @@ GENESIS_TEST(orbit, circular_orbit_closes_after_one_period) {
     constexpr std::uint64_t STEPS = 1000;
     const double time_step = 2.0 * std::numbers::pi / static_cast<double>(STEPS);
     GENESIS_CHECK(advance(bodies, IntegratorKind::VELOCITY_VERLET, time_step, STEPS));
-    // Analytic position of body one at t = 2 pi is the initial position.
-    const double error = genesis::math::norm(bodies[0].position - Vec3{0.5, 0.0, 0.0});
-    // Second order method with h = 6.28e-3: h^2 = 3.9e-5, bound 1e-4 carries
-    // a wide margin.
-    GENESIS_CHECK(error < 1e-4);
+    // Analytic position of body one at t = 2 pi is the initial position;
+    // the pair holds two bodies, so front names it.
+    const double error = genesis::math::norm(bodies.front().position - Vec3{0.5, 0.0, 0.0});
+    GENESIS_CHECK(error < CIRCULAR_POSITION_BOUND);
 }
 
 GENESIS_TEST(orbit, kepler_periapsis_returns_after_one_period) {
     // Relative state at periapsis: d = (0.5, 0, 0), d_dot = (0, sqrt(3), 0).
     // Bodies are placed symmetrically about the center of mass.
     const Vec3 relative_position{0.5, 0.0, 0.0};
-    const Vec3 relative_velocity{0.0, std::sqrt(3.0), 0.0};
+    const Vec3 relative_velocity{0.0, std::numbers::sqrt3, 0.0};
     std::vector<Body> bodies{
         Body{0.5, relative_position * -0.5, relative_velocity * -0.5},
         Body{0.5, relative_position * 0.5, relative_velocity * 0.5},
@@ -106,14 +143,13 @@ GENESIS_TEST(orbit, kepler_periapsis_returns_after_one_period) {
     const double period = 2.0 * std::numbers::pi;
     const double time_step = period / static_cast<double>(STEPS);
     GENESIS_CHECK(advance(bodies, IntegratorKind::VELOCITY_VERLET, time_step, STEPS));
-    const double error = genesis::math::norm(bodies[0].position - initial[0].position);
-    // h = 3.1e-3, h^2 = 9.9e-6 with an eccentricity dependent constant; the
-    // bound 1e-3 carries a wide margin.
-    GENESIS_CHECK(error < 1e-3);
+    const double error = genesis::math::norm(bodies.front().position - initial.front().position);
+    GENESIS_CHECK(error < KEPLER_POSITION_BOUND);
     // Energy is conserved to the same order.
     const double initial_energy = total_energy(initial);
     const double final_energy = total_energy(bodies);
-    GENESIS_CHECK_NEAR(final_energy, initial_energy, 1e-6 * std::abs(initial_energy), 0.0);
+    GENESIS_CHECK_NEAR(final_energy, initial_energy, KEPLER_ENERGY_RTOL * std::abs(initial_energy),
+                       0.0);
 }
 
 GENESIS_TEST(orbit, softened_circular_orbit_closes) {
@@ -140,20 +176,21 @@ GENESIS_TEST(orbit, softened_circular_orbit_closes) {
         GENESIS_CHECK(
             genesis::numerical::step_integrator(*integrator, bodies, evaluator).has_value());
     }
-    const double error = genesis::math::norm(bodies[0].position - initial[0].position);
-    GENESIS_CHECK(error < 1e-3);
+    const double error = genesis::math::norm(bodies.front().position - initial.front().position);
+    GENESIS_CHECK(error < KEPLER_POSITION_BOUND);
 }
 
 GENESIS_TEST(orbit, verlet_energy_stays_bounded_over_long_run) {
     // Twenty periods at h = 0.02: the bounded oscillation of a symplectic
-    // method stays within h^2 scale, asserted as 1e-3 relative.
+    // method stays within h^2 scale, asserted relative to the initial
+    // energy.
     std::vector<Body> bodies = circular_pair();
     const double initial_energy = total_energy(bodies);
-    constexpr std::uint64_t STEPS = 6284; // 20 * 2 pi / 0.02, rounded up.
-    constexpr double TIME_STEP = 0.02;
-    GENESIS_CHECK(advance(bodies, IntegratorKind::VELOCITY_VERLET, TIME_STEP, STEPS));
+    GENESIS_CHECK(
+        advance(bodies, IntegratorKind::VELOCITY_VERLET, LONG_RUN_TIME_STEP, LONG_RUN_STEPS));
     const double final_energy = total_energy(bodies);
-    GENESIS_CHECK_NEAR(final_energy, initial_energy, 1e-3 * std::abs(initial_energy), 0.0);
+    GENESIS_CHECK_NEAR(final_energy, initial_energy,
+                       LONG_RUN_ENERGY_RTOL * std::abs(initial_energy), 0.0);
 }
 
 GENESIS_TEST(orbit, explicit_euler_energy_drifts) {
@@ -161,14 +198,12 @@ GENESIS_TEST(orbit, explicit_euler_energy_drifts) {
     // why it is not a default orbital integrator (GENESIS section 10.2).
     std::vector<Body> bodies = circular_pair();
     const double initial_energy = total_energy(bodies);
-    constexpr std::uint64_t STEPS = 6284;
-    constexpr double TIME_STEP = 0.02;
-    GENESIS_CHECK(advance(bodies, IntegratorKind::EXPLICIT_EULER, TIME_STEP, STEPS));
+    GENESIS_CHECK(
+        advance(bodies, IntegratorKind::EXPLICIT_EULER, LONG_RUN_TIME_STEP, LONG_RUN_STEPS));
     const double final_energy = total_energy(bodies);
     const double relative_change =
         std::abs(final_energy - initial_energy) / std::abs(initial_energy);
-    // First order drift over twenty periods exceeds ten percent.
-    GENESIS_CHECK(relative_change > 0.1);
+    GENESIS_CHECK(relative_change > EULER_DRIFT_FLOOR);
 }
 
 } // namespace
