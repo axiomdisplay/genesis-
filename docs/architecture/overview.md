@@ -98,9 +98,9 @@ the record rather than process failures.
 
 ### Interface
 
-The command line exposes validate, run, inspect, and export. It maps every
-library error to a documented exit code and writes structured logs to
-standard error.
+The command line exposes `--version`, `validate`, `run`, `inspect`,
+`export`, and `benchmark`. It maps every library error to a documented
+exit code and writes structured logs to standard error.
 
 ## Storage and completion
 

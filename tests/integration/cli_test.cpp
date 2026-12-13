@@ -89,6 +89,13 @@ GENESIS_TEST(cli, version_prints_and_exits_zero) {
     GENESIS_CHECK(run_cli("--version") == 0);
 }
 
+GENESIS_TEST(cli, version_rejects_extra_arguments) {
+    // The version query takes no further argument; an extra one is an
+    // unknown command line and reports the invalid input code, like
+    // every other arity violation.
+    GENESIS_CHECK(run_cli("--version extra") == 2);
+}
+
 GENESIS_TEST(cli, validate_accepts_valid_config) {
     const std::string path = write_file("valid.toml", VALID_CONFIG);
     GENESIS_CHECK(run_cli(std::format("validate '{}'", path)) == 0);
@@ -180,6 +187,38 @@ GENESIS_TEST(cli, log_level_option_is_accepted) {
 GENESIS_TEST(cli, invalid_log_level_is_rejected) {
     const std::string config_path = write_file("valid.toml", VALID_CONFIG);
     GENESIS_CHECK(run_cli(std::format("run '{}' --log-level loud", config_path)) == 2);
+}
+
+GENESIS_TEST(cli, empty_log_level_is_rejected) {
+    // An explicitly empty level is an invalid value, not an absent flag;
+    // the command must not silently run at the default level.
+    const std::string config_path = write_file("valid.toml", VALID_CONFIG);
+    GENESIS_CHECK(run_cli(std::format("run '{}' --log-level ''", config_path)) == 2);
+}
+
+GENESIS_TEST(cli, empty_output_path_is_rejected) {
+    // An explicitly empty output path is an invalid value; the run command
+    // must reject it instead of silently writing the default location.
+    std::string config = VALID_CONFIG;
+    config.replace(config.find("cli_test"), std::string("cli_test").size(), "empty_output");
+    const std::string config_path = write_file("empty_output.toml", config);
+    const std::string default_output = "empty_output.genesis.json";
+    std::filesystem::remove(default_output);
+    GENESIS_CHECK(run_cli(std::format("run '{}' --output ''", config_path)) == 2);
+    GENESIS_CHECK(!fs::exists(default_output));
+}
+
+GENESIS_TEST(cli, empty_export_output_path_is_rejected) {
+    // The export command rejects an explicitly empty output path instead
+    // of silently writing the default location.
+    const std::string config_path = write_file("valid.toml", VALID_CONFIG);
+    const fs::path directory = fs::temp_directory_path() / "genesis_cli_tests";
+    const std::string output_path = (directory / "cli_test.genesis.json").string();
+    GENESIS_CHECK(run_cli(std::format("run '{}' --output '{}'", config_path, output_path)) == 0);
+    const std::string default_output = "cli_test.csv";
+    std::filesystem::remove(default_output);
+    GENESIS_CHECK(run_cli(std::format("export '{}' --format csv --output ''", output_path)) == 2);
+    GENESIS_CHECK(!fs::exists(default_output));
 }
 
 GENESIS_TEST(cli, benchmark_runs_all_cases) {

@@ -85,3 +85,16 @@ follows semantic versioning (https://semver.org/).
     family with an explicit message.
 15. Release builds enable link time optimization without a preset as
     well, matching the documented preset behavior.
+16. The command line rejects extra arguments after `--version` and
+    explicitly empty `--output` and `--log-level` values with the invalid
+    input code, instead of silently ignoring them or writing the default
+    location.
+17. The record reader detects duplicate object member names through a
+    hash set, so loading a record with one wide object stays linear in
+    the input size; the previous scan was quadratic in the member count
+    and let an accepted size file consume unbounded processor time.
+18. The configuration string grammar rejects the raw delete character
+    U+007F as TOML 1.0 requires, and a malformed line before the version
+    declaration no longer stops the schema gate: a file that declares an
+    unsupported version is rejected by that version, whatever else it
+    contains.

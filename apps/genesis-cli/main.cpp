@@ -539,15 +539,20 @@ struct BenchmarkRun {
     }
     // The empty check above bounds the first argument read.
     const std::string_view command = argument_at(arguments, 0);
-    if (command == "--version") {
+    // The version query takes no further argument; an extra one is an
+    // unknown command line, like every other arity violation.
+    if (command == "--version" && arguments.size() == 1) {
         return command_version();
     }
     if (command == "validate" && arguments.size() == 2) {
         return command_validate(std::string{argument_at(arguments, 1)});
     }
     if (command == "run" && arguments.size() >= 2) {
-        std::string output_path;
-        std::string_view log_level;
+        // The options track presence, so an explicitly empty value is an
+        // error instead of an absent flag: a requested value is never
+        // silently replaced by its default.
+        std::optional<std::string> output_path;
+        std::optional<std::string_view> log_level;
         for (std::size_t index = 2; index < arguments.size(); index += 2) {
             // The loop condition bounds the option read, and the size guard
             // bounds the value read; argument_at carries the invariant.
@@ -561,10 +566,14 @@ struct BenchmarkRun {
                 return core::EXIT_INVALID_INPUT_CODE;
             }
         }
-        if (!log_level.empty()) {
+        if (output_path.has_value() && output_path->empty()) {
+            std::println(stderr, "error: The output path must not be empty.");
+            return core::EXIT_INVALID_INPUT_CODE;
+        }
+        if (log_level.has_value()) {
             core::log::Level level{};
-            if (!core::log::parse_level(log_level, level)) {
-                std::println(stderr, "error: Unknown log level '{}'.", log_level);
+            if (!core::log::parse_level(*log_level, level)) {
+                std::println(stderr, "error: Unknown log level '{}'.", *log_level);
                 return core::EXIT_INVALID_INPUT_CODE;
             }
             core::log::set_level(level);
@@ -577,10 +586,10 @@ struct BenchmarkRun {
         if (!loaded.has_value()) {
             return report_error(loaded.error());
         }
-        if (output_path.empty()) {
+        if (!output_path.has_value()) {
             output_path = default_output_path(loaded->config);
         }
-        return command_run(loaded->config, loaded->checksum_hex, output_path);
+        return command_run(loaded->config, loaded->checksum_hex, *output_path);
     }
     if (command == "inspect" && arguments.size() == 2) {
         return command_inspect(std::string{argument_at(arguments, 1)});
@@ -594,8 +603,10 @@ struct BenchmarkRun {
         return core::EXIT_INVALID_INPUT_CODE;
     }
     if (command == "export" && arguments.size() >= 2) {
-        std::string output_path;
-        std::string_view format;
+        // Presence tracking rejects an explicitly empty output path
+        // instead of silently writing to the default location.
+        std::optional<std::string> output_path;
+        std::optional<std::string_view> format;
         for (std::size_t index = 2; index < arguments.size(); index += 2) {
             // The loop condition bounds the option read, and the size guard
             // bounds the value read; argument_at carries the invariant.
@@ -609,18 +620,23 @@ struct BenchmarkRun {
                 return core::EXIT_INVALID_INPUT_CODE;
             }
         }
-        if (format != "csv") {
+        if (output_path.has_value() && output_path->empty()) {
+            std::println(stderr, "error: The output path must not be empty.");
+            return core::EXIT_INVALID_INPUT_CODE;
+        }
+        const std::string_view chosen_format = format.value_or("");
+        if (chosen_format != "csv") {
             std::println(stderr,
                          "error: Unknown export format '{}'; only 'csv' is "
                          "implemented.",
-                         format);
+                         chosen_format);
             return core::EXIT_INVALID_INPUT_CODE;
         }
-        if (output_path.empty()) {
+        if (!output_path.has_value()) {
             output_path = std::format(
                 "{}.csv", fs::path{std::string{argument_at(arguments, 1)}}.stem().string());
         }
-        return command_export(std::string{argument_at(arguments, 1)}, output_path);
+        return command_export(std::string{argument_at(arguments, 1)}, *output_path);
     }
     print_usage();
     return core::EXIT_INVALID_INPUT_CODE;

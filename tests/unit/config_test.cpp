@@ -507,6 +507,31 @@ GENESIS_TEST(config, schema_version_gates_before_other_content) {
     GENESIS_CHECK(config.error().code == ErrorCode::UNSUPPORTED_SCHEMA);
 }
 
+GENESIS_TEST(config, schema_version_gates_over_malformed_earlier_lines) {
+    // The gate holds whatever else the file contains: a line before the
+    // version declaration that is malformed cannot stop the scan, so the
+    // unsupported version still decides the rejection and the malformed
+    // line never becomes the reported reason.
+    std::string text = valid_config();
+    text.replace(text.find(R"(schema_version = "0.1")"),
+                 std::string_view{R"(schema_version = "0.1")"}.size(),
+                 "experiment_name = \"unclosed\nschema_version = \"0.2\"");
+    const auto config = parse(text);
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::UNSUPPORTED_SCHEMA);
+}
+
+GENESIS_TEST(config, delete_character_in_string_is_rejected) {
+    // TOML 1.0 excludes the delete character, U+007F, from the raw form
+    // of a basic string, and the four documented escapes cannot express
+    // it, so its raw form is rejected like the other control characters.
+    const auto config =
+        parse_replacing("experiment_name = \"two_body_reference\"", "experiment_name = \"a\x7F"
+                                                                    "b\"");
+    GENESIS_CHECK(!config.has_value());
+    GENESIS_CHECK(config.error().code == ErrorCode::INVALID_CONFIGURATION);
+}
+
 GENESIS_TEST(config, overflowing_step_ratio_is_rejected) {
     // A finite duration and a finite step whose quotient overflows must be
     // rejected before any integer conversion; it must never plan zero steps

@@ -18,7 +18,7 @@ and how to run them. The strategy follows GENESIS.md section 19.
 | `genesis-unit-config` | Unit | Parsing, schema rules, validation, limits. |
 | `genesis-unit-force` | Unit | Two body force, symmetry, transforms, softening. |
 | `genesis-unit-diagnostics` | Unit | Energies, momenta, separation, definitions. |
-| `genesis-unit-json` | Unit | Serialization, round trips, malformed input. |
+| `genesis-unit-json` | Unit | Serialization, round trips, malformed input, bounded wide object loads. |
 | `genesis-unit-checksum` | Unit | Published checksum vectors. |
 | `genesis-numerical-orbit` | Numerical | Reference orbits and energy behavior. |
 | `genesis-numerical-convergence` | Numerical | Observed order and time reversal. |

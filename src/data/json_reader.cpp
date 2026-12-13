@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 #include "genesis/core/error.hpp"
@@ -330,6 +331,15 @@ void encode_utf8(unsigned code_point, std::string& value) {
     cursor.advance();
     JsonValue value{};
     value.kind = detail::JsonValue::Kind::OBJECT;
+    // RFC 8259 requires object member names to be unique; a duplicate is
+    // rejected instead of silently keeping the first value. The membership
+    // test runs against a hash set: a linear scan over the accumulated
+    // keys is quadratic in the member count, so one wide object inside a
+    // file at the documented size bound could consume unbounded processor
+    // time, which the untrusted input rules of IC23 11.3 forbid. The set
+    // stores one key copy per member; its allocation stays proportional
+    // to the input size, which the loader bounds before reading.
+    std::unordered_set<std::string> seen_keys;
     cursor.skip_whitespace();
     if (!cursor.at_end() && cursor.peek() == '}') {
         cursor.advance();
@@ -350,12 +360,7 @@ void encode_utf8(unsigned code_point, std::string& value) {
         if (!member.has_value()) {
             return std::unexpected(member.error());
         }
-        // RFC 8259 requires object member names to be unique; a duplicate
-        // is rejected instead of silently keeping the first value.
-        const bool duplicate_key =
-            std::any_of(value.keys.begin(), value.keys.end(),
-                        [&key](const std::string& existing_key) { return existing_key == *key; });
-        if (duplicate_key) {
+        if (!seen_keys.insert(*key).second) {
             return std::unexpected(
                 cursor.failure(std::format("An object defines the key '{}' twice.", *key)));
         }

@@ -7,8 +7,11 @@
 
 #include "test_framework.hpp"
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <fstream>
 #include <ios>
 #include <numbers>
@@ -437,6 +440,54 @@ GENESIS_TEST(json, incomplete_records_are_rejected) {
     GENESIS_CHECK(!renamed_load(R"("diagnostics_definitions")", R"("diagnostics_definitons")"));
     GENESIS_CHECK(!renamed_load(R"("properties")", R"("propreties")"));
     GENESIS_CHECK(!renamed_load(R"("masses")", R"("mases")"));
+}
+
+// A member count wide enough to separate the linear duplicate name check
+// from a quadratic scan: one hundred fifty thousand members make the two
+// implementations differ by more than the budget below.
+constexpr std::size_t WIDE_MEMBER_COUNT = 150000;
+// An upper bound on the serialized size of one wide object member with
+// its comma; the longest member of the document, "k149999":149999,
+// occupies thirteen characters, so sixteen bytes keep the one time
+// reserve from reallocating.
+constexpr std::size_t WIDE_MEMBER_BYTES = 16;
+// The wall clock budget for loading the wide object, in seconds. The
+// linear implementation measures well under a tenth of a second in the
+// release configuration and under half a second under the sanitizers,
+// so the budget exceeds every measured configuration by more than a
+// factor of twenty, while the rejected quadratic scan needs tens of
+// seconds for the same document.
+constexpr double WIDE_LOAD_SECONDS = 10.0;
+
+GENESIS_TEST(json, wide_object_loads_in_bounded_time) {
+    // The duplicate member name check runs against a hash set; a linear
+    // scan over the accumulated names is quadratic in the member count,
+    // and one wide object inside a file at the documented size bound
+    // could then consume unbounded processor time, which the untrusted
+    // input rules of IC23 11.3 forbid. The document below carries one
+    // wide object; it is rejected for its missing documented members,
+    // and the load must stay inside the recorded budget.
+    std::string text;
+    text.reserve(WIDE_MEMBER_COUNT * WIDE_MEMBER_BYTES);
+    text += R"({"schema_version":"0.1","pad":{)";
+    for (std::size_t index = 0; index < WIDE_MEMBER_COUNT; ++index) {
+        if (index > 0) {
+            text += ',';
+        }
+        text += std::format("\"k{}\":{}", index, index);
+    }
+    text += "}}";
+    const std::string wide_path = "wide.genesis.json";
+    {
+        std::ofstream file{wide_path, std::ios::binary | std::ios::trunc};
+        file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    const auto wide = genesis::data::load_experiment_output(wide_path);
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - begin;
+    GENESIS_CHECK(!wide.has_value());
+    GENESIS_CHECK(elapsed.count() < WIDE_LOAD_SECONDS);
+    std::remove(wide_path.c_str());
 }
 
 } // namespace

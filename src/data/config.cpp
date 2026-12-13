@@ -119,6 +119,11 @@ constexpr double NAME_BYTES_PER_CHARACTER = 6.0;
 /// character below it is the only control character a basic string may
 /// hold in raw form (TOML 1.0).
 constexpr unsigned CONTROL_LIMIT = 0x20;
+/// The delete character, Unicode U+007F. TOML 1.0 excludes it from the
+/// raw form of a basic string, and the four documented escapes of the
+/// schema cannot express it, so its raw form is rejected like the other
+/// control characters.
+constexpr unsigned DELETE_CHARACTER = 0x7F;
 
 enum class Section : std::uint8_t {
     ROOT,
@@ -224,11 +229,14 @@ enum class Section : std::uint8_t {
                 "supported."));
         }
         if (character != '\\') {
-            // TOML 1.0 permits the tab character inside a basic string and
-            // requires every other control character to be escaped; the
-            // four documented escapes cannot express any other one, so its
-            // raw form is rejected.
-            if (static_cast<unsigned char>(character) < CONTROL_LIMIT && character != '\t') {
+            // TOML 1.0 permits the tab character inside a basic string
+            // and requires every other control character, including the
+            // delete character U+007F, to be escaped; the four documented
+            // escapes cannot express any other one, so its raw form is
+            // rejected.
+            const unsigned code_point = static_cast<unsigned char>(character);
+            if ((code_point < CONTROL_LIMIT && character != '\t') ||
+                code_point == DELETE_CHARACTER) {
                 return std::unexpected(core::make_error(
                     core::ErrorCode::INVALID_CONFIGURATION,
                     "A string contains a control character; only the tab character may "
@@ -453,8 +461,11 @@ parse_experiment_config(std::string_view text) // NOLINT(readability-function-co
     // file that declares an unsupported schema version is rejected by that
     // value alone, before any other content is examined, so a future
     // schema is never rejected for its new syntax first. Only a well
-    // formed root level schema_version line is considered here; every
-    // other line remains the business of the full parse below.
+    // formed root level schema_version line is considered here; a line
+    // that fails comment stripping or string parsing is skipped, and the
+    // scan continues to a later well formed declaration, because the
+    // gate must hold whatever else the file contains. Every skipped line
+    // remains the business of the full parse below.
     {
         bool in_root_section = true;
         for (const std::string_view raw_line : lines) {
@@ -463,7 +474,7 @@ parse_experiment_config(std::string_view text) // NOLINT(readability-function-co
                 continue;
             }
             if (!strip_comment(version_line)) {
-                break;
+                continue;
             }
             version_line = trim(version_line);
             if (version_line.empty()) {
@@ -487,7 +498,7 @@ parse_experiment_config(std::string_view text) // NOLINT(readability-function-co
             const std::string_view value = trim(version_line.substr(assignment + 1));
             const core::Result<std::string> declared_version = parse_string(value);
             if (!declared_version.has_value()) {
-                break;
+                continue;
             }
             if (*declared_version != core::CONFIG_SCHEMA_VERSION) {
                 return std::unexpected(core::make_error(

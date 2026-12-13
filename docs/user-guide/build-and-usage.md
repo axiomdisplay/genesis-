@@ -123,7 +123,9 @@ the logger carries lifecycle events only.
 For one build and one configuration, two runs produce identical trajectory
 and diagnostics values; this is the bitwise level of GENESIS.md section
 14.1 for the serial execution layer. Full record files differ only in the
-start and end timestamps. Rebuilding the software, changing the compiler or
+start and end timestamps of the provenance and the wall clock seconds of
+the run statistics, which measure the executed run. Rebuilding the
+software, changing the compiler or
 flags, or running a future version can change values within the documented
 numerical behavior.
 
